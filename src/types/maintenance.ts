@@ -16,6 +16,7 @@ export type RepairStatus = 'Pending' | 'In Progress' | 'Completed';
 
 export interface ProblemRecord {
   id: string;
+  ownerId?: string;
   lorryId: string;
   category: 'REPAIR';
   problemType: ProblemType;
@@ -46,6 +47,7 @@ export type ServicePartOption =
 
 export interface ServicePartRecord {
   id: string;
+  ownerId?: string;
   lorryId: string;
   category: 'SERVICE';
   date: string; // YYYY-MM-DD
@@ -66,6 +68,7 @@ export interface ServicePartRecord {
 
 export interface DriverPaymentRecord {
   id: string;
+  ownerId?: string;
   lorryId: string;
   category: 'DRIVER_PAYMENT';
   driverName: string;
@@ -91,6 +94,7 @@ export interface DriverPaymentRecord {
 
 export interface LoadDetailRecord {
   id: string;
+  ownerId?: string;
   lorryId: string;
   category: 'LOAD_DETAIL';
   tripId: string;
@@ -109,6 +113,7 @@ export type HandlingChargeType = 'Loading' | 'Unloading';
 
 export interface HandlingChargeRecord {
   id: string;
+  ownerId?: string;
   lorryId: string;
   category: 'HANDLING';
   chargeType: HandlingChargeType;
@@ -135,6 +140,7 @@ export type OtherExpenseCategory =
 
 export interface OtherExpenseRecord {
   id: string;
+  ownerId?: string;
   lorryId: string;
   category: 'OTHER_EXPENSE';
   expenseCategory: OtherExpenseCategory;

@@ -3,6 +3,12 @@ import {
   ReceiptPaymentMethod,
   ReceiptPaymentStatus,
 } from '../types/fuelReceipt';
+import {
+  createVersionedStorage,
+  DEMO_OWNER_ID,
+  ensureOwnerId,
+  stripLargeDataUrl,
+} from '../utils/storageAdapter';
 
 type Listener = () => void;
 
@@ -398,10 +404,78 @@ const INITIAL_DEMO_RECEIPTS: FuelReceiptRecord[] = [
  *
  * Strictly isolated by `lorryId`, prevents duplicates, and never mixes with Fuel Calculator estimates.
  */
+const fuelReceiptStorage = createVersionedStorage<FuelReceiptRecord[]>({
+  key: 'fleetos_fuel_receipts_v1',
+  version: 1,
+  validate: (data): data is FuelReceiptRecord[] =>
+    Array.isArray(data) &&
+    data.every(
+      (r) =>
+        r &&
+        typeof r === 'object' &&
+        typeof (r as FuelReceiptRecord).id === 'string' &&
+        typeof (r as FuelReceiptRecord).lorryId === 'string' &&
+        typeof (r as FuelReceiptRecord).totalAmount === 'number'
+    ),
+  migrate: (oldData) => {
+    if (!Array.isArray(oldData)) return null;
+    return ensureOwnerId(oldData as FuelReceiptRecord[], DEMO_OWNER_ID);
+  },
+  sanitizeBeforeSave: (records) =>
+    records.map((r) => ({
+      ...r,
+      imageDataUrl: stripLargeDataUrl(r.imageDataUrl),
+    })),
+});
+
+const computeReceiptSeq = (list: FuelReceiptRecord[]) =>
+  Math.max(
+    1,
+    ...list.map((r) => {
+      const m = r.id.match(/(\d+)$/);
+      return m ? Number(m[1]) + 1 : 1;
+    })
+  );
+
 class FuelReceiptServiceClass {
-  private receipts: FuelReceiptRecord[] = [...INITIAL_DEMO_RECEIPTS];
+  private receipts: FuelReceiptRecord[] = [];
   private listeners: Set<Listener> = new Set();
   private nextSeq = 1;
+  private lastStorageError: string | null = null;
+
+  constructor() {
+    this.hydrate();
+  }
+
+  private hydrate(): void {
+    const loaded = fuelReceiptStorage.load();
+    if (loaded.status === 'ok' && loaded.data.length > 0) {
+      this.receipts = ensureOwnerId(loaded.data, DEMO_OWNER_ID);
+      this.lastStorageError = null;
+    } else if (loaded.status === 'corrupted') {
+      this.receipts = ensureOwnerId([...INITIAL_DEMO_RECEIPTS], DEMO_OWNER_ID);
+      this.lastStorageError = loaded.error;
+    } else {
+      this.receipts = ensureOwnerId([...INITIAL_DEMO_RECEIPTS], DEMO_OWNER_ID);
+      this.lastStorageError = null;
+      this.persist();
+    }
+    this.nextSeq = computeReceiptSeq(this.receipts);
+  }
+
+  private persist(): void {
+    const res = fuelReceiptStorage.save(this.receipts);
+    this.lastStorageError = res.ok ? null : (res.error ?? 'Storage error');
+  }
+
+  reloadFromStorage(): void {
+    this.hydrate();
+    this.notify();
+  }
+
+  getLastStorageError(): string | null {
+    return this.lastStorageError;
+  }
 
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
@@ -412,9 +486,13 @@ class FuelReceiptServiceClass {
     this.listeners.forEach((l) => l());
   }
 
-  getByLorryId(lorryId: string): FuelReceiptRecord[] {
+  getByLorryId(lorryId: string, ownerId?: string): FuelReceiptRecord[] {
     return this.receipts
-      .filter((r) => r.lorryId === lorryId)
+      .filter((r) => {
+        if (r.lorryId !== lorryId) return false;
+        if (ownerId && (r.ownerId ?? DEMO_OWNER_ID) !== ownerId) return false;
+        return true;
+      })
       .sort(
         (a, b) =>
           b.receiptDate.localeCompare(a.receiptDate) ||
@@ -462,6 +540,7 @@ class FuelReceiptServiceClass {
     const record: FuelReceiptRecord = {
       ...data,
       id: `RCP-2026-${String(this.nextSeq++).padStart(4, '0')}`,
+      ownerId: data.ownerId || DEMO_OWNER_ID,
       receiptNumber: cleanNo,
       fuelStation: data.fuelStation.trim(),
       stationLocation: data.stationLocation?.trim() || undefined,
@@ -473,6 +552,7 @@ class FuelReceiptServiceClass {
     };
 
     this.receipts.unshift(record);
+    this.persist();
     this.notify();
     return record;
   }
@@ -496,6 +576,7 @@ class FuelReceiptServiceClass {
     };
 
     this.receipts[idx] = updated;
+    this.persist();
     this.notify();
     return updated;
   }
@@ -553,6 +634,7 @@ class FuelReceiptServiceClass {
     };
 
     this.receipts[idx] = updated;
+    this.persist();
     this.notify();
     return updated;
   }

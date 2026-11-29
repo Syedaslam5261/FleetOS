@@ -23,6 +23,8 @@ export interface LorryDocument {
 
 export interface Lorry {
   id: string;
+  /** Owner identifier for future multi-owner isolation (defaults to DEMO_OWNER_ID in demo mode) */
+  ownerId?: string;
   // Vehicle Information
   registrationNumber: string; // unique, e.g. "MH 12 RN 4821"
   vehicleType: VehicleType;
@@ -53,6 +55,8 @@ export interface Lorry {
   registrationExpiryDate?: string;
   insuranceExpiryDate?: string;
   notes?: string;
+  /** Soft-archive timestamp: preserves historical financial records instead of hard-deleting */
+  archivedAt?: string;
 
   createdAt: string;
   updatedAt: string;

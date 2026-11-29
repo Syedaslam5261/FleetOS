@@ -6,6 +6,12 @@ import {
   ProblemRecord,
   ServicePartRecord,
 } from '../types/maintenance';
+import {
+  createVersionedStorage,
+  DEMO_OWNER_ID,
+  ensureOwnerId,
+  stripLargeDataUrl,
+} from '../utils/storageAdapter';
 
 type Listener = () => void;
 
@@ -360,20 +366,130 @@ const SEED_OTHER_EXPENSES: OtherExpenseRecord[] = [
   },
 ];
 
+interface MaintenanceStoreSnapshot {
+  problems: ProblemRecord[];
+  services: ServicePartRecord[];
+  driverPayments: DriverPaymentRecord[];
+  loadDetails: LoadDetailRecord[];
+  handlingCharges: HandlingChargeRecord[];
+  otherExpenses: OtherExpenseRecord[];
+  seq: number;
+}
+
+const maintenanceStorage = createVersionedStorage<MaintenanceStoreSnapshot>({
+  key: 'fleetos_maintenance_v1',
+  version: 1,
+  validate: (data): data is MaintenanceStoreSnapshot =>
+    !!data &&
+    typeof data === 'object' &&
+    Array.isArray((data as MaintenanceStoreSnapshot).problems) &&
+    Array.isArray((data as MaintenanceStoreSnapshot).services) &&
+    Array.isArray((data as MaintenanceStoreSnapshot).driverPayments) &&
+    Array.isArray((data as MaintenanceStoreSnapshot).loadDetails) &&
+    Array.isArray((data as MaintenanceStoreSnapshot).handlingCharges) &&
+    Array.isArray((data as MaintenanceStoreSnapshot).otherExpenses),
+  migrate: (oldData) => {
+    if (!oldData || typeof oldData !== 'object') return null;
+    const s = oldData as Partial<MaintenanceStoreSnapshot>;
+    if (!Array.isArray(s.problems)) return null;
+    return {
+      problems: ensureOwnerId(s.problems, DEMO_OWNER_ID),
+      services: ensureOwnerId(Array.isArray(s.services) ? s.services : [], DEMO_OWNER_ID),
+      driverPayments: ensureOwnerId(Array.isArray(s.driverPayments) ? s.driverPayments : [], DEMO_OWNER_ID),
+      loadDetails: ensureOwnerId(Array.isArray(s.loadDetails) ? s.loadDetails : [], DEMO_OWNER_ID),
+      handlingCharges: ensureOwnerId(Array.isArray(s.handlingCharges) ? s.handlingCharges : [], DEMO_OWNER_ID),
+      otherExpenses: ensureOwnerId(Array.isArray(s.otherExpenses) ? s.otherExpenses : [], DEMO_OWNER_ID),
+      seq: typeof s.seq === 'number' && s.seq >= 100 ? s.seq : 200,
+    };
+  },
+  sanitizeBeforeSave: (snap) => ({
+    ...snap,
+    problems: snap.problems.map((p) => ({
+      ...p,
+      attachmentDataUrl: stripLargeDataUrl(p.attachmentDataUrl),
+    })),
+    handlingCharges: snap.handlingCharges.map((h) => ({
+      ...h,
+      attachmentDataUrl: stripLargeDataUrl(h.attachmentDataUrl),
+    })),
+    otherExpenses: snap.otherExpenses.map((o) => ({
+      ...o,
+      attachmentDataUrl: stripLargeDataUrl(o.attachmentDataUrl),
+    })),
+  }),
+});
+
 /**
- * Reactive in-memory demo store for Maintenance & Lorry Cost Management.
- * Every record is strictly scoped by `lorryId` with unique monotonic IDs and timestamps.
- * Temporary browser session data until FastAPI + MySQL backend is connected.
+ * Reactive persistent store for Maintenance & Lorry Cost Management.
+ * Every record is strictly scoped by `ownerId` + `lorryId` with unique monotonic IDs.
  */
 class MaintenanceServiceClass {
-  private problems: ProblemRecord[] = [...SEED_PROBLEMS];
-  private services: ServicePartRecord[] = [...SEED_SERVICES];
-  private driverPayments: DriverPaymentRecord[] = [...SEED_DRIVER_PAYMENTS];
-  private loadDetails: LoadDetailRecord[] = [...SEED_LOAD_DETAILS];
-  private handlingCharges: HandlingChargeRecord[] = [...SEED_HANDLING];
-  private otherExpenses: OtherExpenseRecord[] = [...SEED_OTHER_EXPENSES];
+  private problems: ProblemRecord[] = [];
+  private services: ServicePartRecord[] = [];
+  private driverPayments: DriverPaymentRecord[] = [];
+  private loadDetails: LoadDetailRecord[] = [];
+  private handlingCharges: HandlingChargeRecord[] = [];
+  private otherExpenses: OtherExpenseRecord[] = [];
   private listeners: Set<Listener> = new Set();
   private seq = 100;
+  private lastStorageError: string | null = null;
+
+  constructor() {
+    this.hydrate();
+  }
+
+  private hydrate(): void {
+    const loaded = maintenanceStorage.load();
+    if (loaded.status === 'ok') {
+      this.problems = ensureOwnerId(loaded.data.problems, DEMO_OWNER_ID);
+      this.services = ensureOwnerId(loaded.data.services, DEMO_OWNER_ID);
+      this.driverPayments = ensureOwnerId(loaded.data.driverPayments, DEMO_OWNER_ID);
+      this.loadDetails = ensureOwnerId(loaded.data.loadDetails, DEMO_OWNER_ID);
+      this.handlingCharges = ensureOwnerId(loaded.data.handlingCharges, DEMO_OWNER_ID);
+      this.otherExpenses = ensureOwnerId(loaded.data.otherExpenses, DEMO_OWNER_ID);
+      this.seq = typeof loaded.data.seq === 'number' ? loaded.data.seq : 200;
+      this.lastStorageError = null;
+    } else if (loaded.status === 'corrupted') {
+      this.loadDemoSeed();
+      this.lastStorageError = loaded.error;
+    } else {
+      this.loadDemoSeed();
+      this.lastStorageError = null;
+      this.persist();
+    }
+  }
+
+  private loadDemoSeed(): void {
+    this.problems = ensureOwnerId([...SEED_PROBLEMS], DEMO_OWNER_ID);
+    this.services = ensureOwnerId([...SEED_SERVICES], DEMO_OWNER_ID);
+    this.driverPayments = ensureOwnerId([...SEED_DRIVER_PAYMENTS], DEMO_OWNER_ID);
+    this.loadDetails = ensureOwnerId([...SEED_LOAD_DETAILS], DEMO_OWNER_ID);
+    this.handlingCharges = ensureOwnerId([...SEED_HANDLING], DEMO_OWNER_ID);
+    this.otherExpenses = ensureOwnerId([...SEED_OTHER_EXPENSES], DEMO_OWNER_ID);
+    this.seq = 100;
+  }
+
+  private persist(): void {
+    const res = maintenanceStorage.save({
+      problems: this.problems,
+      services: this.services,
+      driverPayments: this.driverPayments,
+      loadDetails: this.loadDetails,
+      handlingCharges: this.handlingCharges,
+      otherExpenses: this.otherExpenses,
+      seq: this.seq,
+    });
+    this.lastStorageError = res.ok ? null : (res.error ?? 'Storage error');
+  }
+
+  reloadFromStorage(): void {
+    this.hydrate();
+    this.listeners.forEach((l) => l());
+  }
+
+  getLastStorageError(): string | null {
+    return this.lastStorageError;
+  }
 
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
@@ -381,6 +497,7 @@ class MaintenanceServiceClass {
   }
 
   private notify() {
+    this.persist();
     this.listeners.forEach((l) => l());
   }
 
@@ -389,9 +506,9 @@ class MaintenanceServiceClass {
   }
 
   // --- Problems & Repairs ---
-  getProblems(lorryId: string): ProblemRecord[] {
+  getProblems(lorryId: string, ownerId?: string): ProblemRecord[] {
     return this.problems
-      .filter((r) => r.lorryId === lorryId)
+      .filter((r) => r.lorryId === lorryId && (!ownerId || (r.ownerId ?? DEMO_OWNER_ID) === ownerId))
       .sort((a, b) => b.date.localeCompare(a.date) || b.createdAt.localeCompare(a.createdAt));
   }
 
@@ -402,6 +519,7 @@ class MaintenanceServiceClass {
     const record: ProblemRecord = {
       ...data,
       id: this.nextId('PRB'),
+      ownerId: data.ownerId || DEMO_OWNER_ID,
       category: 'REPAIR',
       repairCost: data.repairCost !== null && Number.isFinite(data.repairCost) ? round2(data.repairCost) : null,
       createdAt: ts,

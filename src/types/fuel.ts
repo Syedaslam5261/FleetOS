@@ -87,6 +87,7 @@ export interface TripFuelCalculation {
 
 export interface SavedFuelEstimate extends TripFuelCalculation {
   id: string;
+  ownerId?: string;
   lorryId: string;
   lorryRegistration: string;
   routeLabels: string[]; // [origin, ...stops, destination]

@@ -21,6 +21,7 @@ export interface OcrExtractedReceipt {
 
 export interface FuelReceiptRecord {
   id: string;
+  ownerId?: string;
   lorryId: string;
   lorryRegistration: string;
   /** Linked trip ID when assigned; undefined means Unassigned Fuel Purchase. */
@@ -47,6 +48,7 @@ export interface FuelReceiptRecord {
 
 export interface FleetTripRecord {
   id: string;
+  ownerId?: string;
   lorryId: string;
   startLocation: string;
   destination: string;

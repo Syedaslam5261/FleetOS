@@ -1,15 +1,77 @@
 import { Lorry, LorrySummaryMetrics } from '../types/lorry';
 import { INITIAL_MOCK_LORRIES } from './mockLorryData';
+import {
+  createVersionedStorage,
+  DEMO_OWNER_ID,
+  ensureOwnerId,
+} from '../utils/storageAdapter';
 
 type Listener = () => void;
 
+const lorryStorage = createVersionedStorage<Lorry[]>({
+  key: 'fleetos_lorries_v1',
+  version: 1,
+  validate: (data): data is Lorry[] =>
+    Array.isArray(data) &&
+    data.every(
+      (item) =>
+        item &&
+        typeof item === 'object' &&
+        typeof (item as Lorry).id === 'string' &&
+        typeof (item as Lorry).registrationNumber === 'string'
+    ),
+  migrate: (oldData) => {
+    if (!Array.isArray(oldData)) return null;
+    return ensureOwnerId(oldData as Lorry[], DEMO_OWNER_ID);
+  },
+});
+
+const computeNextSeq = (list: Lorry[]) =>
+  Math.max(0, ...list.map((l) => Number(l.id.replace(/\D/g, '')) || 0)) + 1;
+
 class LorryServiceClass {
-  private lorries: Lorry[] = [...INITIAL_MOCK_LORRIES];
+  private lorries: Lorry[] = [];
   private listeners: Set<Listener> = new Set();
-  // Monotonic ID counter: IDs are never reused, even after deletes, so a new lorry
-  // can never inherit another (deleted) lorry's records.
-  private nextSeq: number =
-    Math.max(0, ...INITIAL_MOCK_LORRIES.map((l) => Number(l.id.replace(/\D/g, '')))) + 1;
+  // Monotonic ID counter: IDs are never reused, even after archiving, so a new lorry
+  // can never inherit another lorry's historical financial records.
+  private nextSeq: number = 1;
+  private lastStorageError: string | null = null;
+
+  constructor() {
+    this.hydrate();
+  }
+
+  private hydrate(): void {
+    const loaded = lorryStorage.load();
+    if (loaded.status === 'ok' && loaded.data.length > 0) {
+      this.lorries = ensureOwnerId(loaded.data, DEMO_OWNER_ID);
+      this.lastStorageError = null;
+    } else if (loaded.status === 'corrupted') {
+      // Fall back to demo seed in memory without overwriting corrupted storage key automatically
+      this.lorries = ensureOwnerId([...INITIAL_MOCK_LORRIES], DEMO_OWNER_ID);
+      this.lastStorageError = loaded.error;
+    } else {
+      this.lorries = ensureOwnerId([...INITIAL_MOCK_LORRIES], DEMO_OWNER_ID);
+      this.lastStorageError = null;
+      this.persist();
+    }
+    this.nextSeq = computeNextSeq(this.lorries);
+  }
+
+  private persist(): void {
+    const res = lorryStorage.save(this.lorries);
+    this.lastStorageError = res.ok ? null : (res.error ?? 'Storage error');
+  }
+
+  /** Reinitializes state from localStorage (used for refresh/reinit verification). */
+  reloadFromStorage(): void {
+    this.hydrate();
+    this.notify();
+  }
+
+  getLastStorageError(): string | null {
+    return this.lastStorageError;
+  }
 
   subscribe(listener: Listener): () => void {
     this.listeners.add(listener);
@@ -20,32 +82,50 @@ class LorryServiceClass {
     this.listeners.forEach((listener) => listener());
   }
 
-  getAllLorries(): Lorry[] {
-    return [...this.lorries];
+  getAllLorries(options?: { ownerId?: string; includeArchived?: boolean }): Lorry[] {
+    const ownerFilter = options?.ownerId;
+    const includeArchived = options?.includeArchived ?? false;
+    return this.lorries.filter((l) => {
+      if (!includeArchived && l.archivedAt) return false;
+      if (ownerFilter && (l.ownerId ?? DEMO_OWNER_ID) !== ownerFilter) return false;
+      return true;
+    });
   }
 
-  getLorryById(id: string): Lorry | undefined {
-    return this.lorries.find((l) => l.id === id);
+  getLorriesByOwner(ownerId: string, includeArchived: boolean = false): Lorry[] {
+    return this.getAllLorries({ ownerId, includeArchived });
+  }
+
+  getLorryById(id: string, options?: { ownerId?: string; includeArchived?: boolean }): Lorry | undefined {
+    const includeArchived = options?.includeArchived ?? false;
+    const ownerFilter = options?.ownerId;
+    return this.lorries.find((l) => {
+      if (l.id !== id) return false;
+      if (!includeArchived && l.archivedAt) return false;
+      if (ownerFilter && (l.ownerId ?? DEMO_OWNER_ID) !== ownerFilter) return false;
+      return true;
+    });
   }
 
   isRegistrationUnique(regNumber: string, excludeLorryId?: string): boolean {
     const clean = regNumber.trim().toUpperCase().replace(/\s+/g, '');
     const existing = this.lorries.find(
-      (l) => l.registrationNumber.trim().toUpperCase().replace(/\s+/g, '') === clean
+      (l) => !l.archivedAt && l.registrationNumber.trim().toUpperCase().replace(/\s+/g, '') === clean
     );
     if (!existing) return true;
     return existing.id === excludeLorryId;
   }
 
-  // Exact 5 metrics: Total Lorries, Active, On Trip, Maintenance, Available
-  getSummaryMetrics(): LorrySummaryMetrics {
-    const totalLorries = this.lorries.length;
+  // Exact 5 metrics over active (non-archived) lorries
+  getSummaryMetrics(ownerId?: string): LorrySummaryMetrics {
+    const activeList = this.getAllLorries({ ownerId, includeArchived: false });
+    const totalLorries = activeList.length;
     let activeLorries = 0;
     let onTripLorries = 0;
     let maintenanceLorries = 0;
     let availableLorries = 0;
 
-    for (const l of this.lorries) {
+    for (const l of activeList) {
       if (l.status === 'Active') activeLorries++;
       else if (l.status === 'On Trip') onTripLorries++;
       else if (l.status === 'Maintenance') maintenanceLorries++;
@@ -70,12 +150,14 @@ class LorryServiceClass {
     const newLorry: Lorry = {
       ...lorryData,
       id: `LR-${String(this.nextSeq++).padStart(3, '0')}`,
+      ownerId: lorryData.ownerId || DEMO_OWNER_ID,
       registrationNumber: cleanReg,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };
 
     this.lorries.unshift(newLorry);
+    this.persist();
     this.notify();
     return newLorry;
   }
@@ -98,22 +180,38 @@ class LorryServiceClass {
     const updated: Lorry = {
       ...existing,
       ...updates,
+      ownerId: updates.ownerId || existing.ownerId || DEMO_OWNER_ID,
       updatedAt: new Date().toISOString(),
     };
 
     this.lorries[index] = updated;
+    this.persist();
     this.notify();
     return updated;
   }
 
+  /**
+   * Soft-archives a lorry instead of hard-deleting it, preventing orphaned historical
+   * diesel, maintenance, and invoice records while hiding it from active fleet lists.
+   */
+  archiveLorry(id: string): boolean {
+    const index = this.lorries.findIndex((l) => l.id === id && !l.archivedAt);
+    if (index === -1) return false;
+    const ts = new Date().toISOString();
+    this.lorries[index] = {
+      ...this.lorries[index],
+      status: 'Inactive',
+      archivedAt: ts,
+      updatedAt: ts,
+    };
+    this.persist();
+    this.notify();
+    return true;
+  }
+
+  /** Preserves existing method name; delegates to safe soft-archive to protect financial history. */
   deleteLorry(id: string): boolean {
-    const initialLen = this.lorries.length;
-    this.lorries = this.lorries.filter((l) => l.id !== id);
-    if (this.lorries.length !== initialLen) {
-      this.notify();
-      return true;
-    }
-    return false;
+    return this.archiveLorry(id);
   }
 }
 
