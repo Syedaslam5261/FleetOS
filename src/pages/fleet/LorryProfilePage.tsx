@@ -22,7 +22,7 @@ import { Button } from '../../components/common/Button';
 import { FleetOSLogo, SECTION_ICON_SYSTEM } from '../../components/common/FleetOSBrand';
 import { LorryService } from '../../services/lorryService';
 import { LorryStatus } from '../../types/lorry';
-import { InvoiceTab } from '../../components/fleet/profile/InvoiceTab';
+import { InvoiceManagementSection } from '../../components/invoices/InvoiceManagementSection';
 import { DriverTab } from '../../components/fleet/profile/DriverTab';
 import { LiveJourneyMonitoring } from '../../components/gps/LiveJourneyMonitoring';
 import { RoutePlannerSection } from '../../components/gps/RoutePlannerSection';
@@ -621,6 +621,13 @@ export const LorryProfilePage: React.FC = () => {
             )}
 
             {activeSection === 'expenses' && activeExpensesReports && (
+              navState?.fromServiceId === 'invoice-reports' ? (
+                <InvoiceManagementSection
+                  key={`${lorry.id}-inv-reports`}
+                  lorry={lorry}
+                  initialTab="reports"
+                />
+              ) : (
               <div className="space-y-4">
                 <div className="border-b border-slate-200 pb-3 space-y-1">
                   <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
@@ -658,6 +665,7 @@ export const LorryProfilePage: React.FC = () => {
                   onOpenTrip={(tid) => navigate(`/fleet/${lorry.id}/expenses/${tid}`)}
                 />
               </div>
+              )
             )}
 
             {/* Level 2 & 3: Maps & GPS Tracking (Plan a Route + Live Journey Monitoring) */}
@@ -743,7 +751,15 @@ export const LorryProfilePage: React.FC = () => {
                     <h1 className="text-lg font-bold text-slate-900">{activeSectionMeta.label}</h1>
                   </div>
 
-                  {activeSection === 'invoices' && <InvoiceTab lorryId={lorry.id} />}
+                  {activeSection === 'invoices' && (
+                    <InvoiceManagementSection
+                      key={lorry.id}
+                      lorry={lorry}
+                      initialTab={
+                        navState?.fromServiceId === 'create-invoice' ? 'create' : 'history'
+                      }
+                    />
+                  )}
                   {activeSection === 'driver' && <DriverTab lorry={lorry} />}
                 </div>
               )}
