@@ -4,11 +4,14 @@ import { Header } from './Header';
 
 export const Layout: React.FC = () => {
   const location = useLocation();
-  const isFleetHome =
-    location.pathname === '/fleet' || location.pathname === '/fleet/';
+  const isDarkStandalone =
+    location.pathname === '/fleet' ||
+    location.pathname === '/fleet/' ||
+    location.pathname === '/trips' ||
+    location.pathname === '/trips/';
 
-  // Phase 2: FleetOS Home Screen owns its own dark mobile-first header & viewport
-  if (isFleetHome) {
+  // FleetOS Home & Trip Management own their own dark mobile-first header & viewport
+  if (isDarkStandalone) {
     return (
       <div className="min-h-screen w-full bg-[#05070b] font-sans text-white">
         <Outlet />

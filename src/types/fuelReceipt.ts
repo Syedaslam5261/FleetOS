@@ -48,14 +48,29 @@ export interface FuelReceiptRecord {
   createdAt: string; // ISO UTC
 }
 
+export type TripLifecycleStatus = 'Scheduled' | 'In Transit' | 'Completed' | 'Cancelled';
+
 export interface FleetTripRecord {
   id: string;
   ownerId?: string;
   lorryId: string;
   startLocation: string;
   destination: string;
+  intermediateStops?: string[];
   startDate: string; // YYYY-MM-DD
   completionDate: string; // YYYY-MM-DD
-  status: 'Completed' | 'In Transit' | 'Scheduled';
+  status: TripLifecycleStatus;
+  driverName?: string;
+  driverMobile?: string;
+  customerName?: string;
+  goodsType?: string;
+  distanceKm?: number;
+  estimatedDurationSeconds?: number;
+  savedRouteId?: string;
+  notes?: string;
+  archivedAt?: string;
+  isDemoSeed?: boolean;
+  createdAt?: string;
+  updatedAt?: string;
 }
 

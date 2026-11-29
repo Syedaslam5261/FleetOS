@@ -4,6 +4,7 @@ import { Layout } from '../components/layout/Layout';
 import { DieselDashboardPage } from '../pages/diesel/DieselDashboard';
 import { LorryManagementPage } from '../pages/fleet/LorryManagementPage';
 import { LorryProfilePage } from '../pages/fleet/LorryProfilePage';
+import { TripsManagementPage } from '../pages/trips/TripsManagementPage';
 import { ExpensesPage } from '../pages/expenses/ExpensesPage';
 import { MobileMapsPrototypePage } from '../pages/prototype/MobileMapsPrototypePage';
 import { ModulePlaceholder } from '../pages/common/ModulePlaceholder';
@@ -30,12 +31,7 @@ export const router = createBrowserRouter(
         },
         {
           path: 'trips',
-          element: (
-            <ModulePlaceholder
-              moduleName="Trips"
-              moduleDescription="Manage dispatch orders, routes, e-Way bills, POD collection, and transit checkpoints."
-            />
-          ),
+          element: <TripsManagementPage />,
         },
         {
           path: 'diesel',

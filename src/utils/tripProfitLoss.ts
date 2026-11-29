@@ -1,7 +1,8 @@
 import { FleetTripRecord } from '../types/fuelReceipt';
 import { LorryInvoice } from '../types/lorryRecords';
+import { InvoiceRecord } from '../types/invoice';
 import { TripService } from '../services/tripService';
-import { LorryRecordsService } from '../services/lorryRecordsService';
+import { InvoiceService } from '../services/invoiceService';
 import { FuelReceiptService } from '../services/fuelReceiptService';
 import {
   AggregatedExpenseItem,
@@ -77,6 +78,10 @@ export interface LorryPeriodFinancialReport {
   tripExpensesTotal: number;
   unassignedExpenses: AggregatedExpenseItem[];
   unassignedExpensesTotal: number;
+  /** Historical financial activity from archived trips in this period (kept separate from active trip list) */
+  archivedTripsCount: number;
+  archivedTripsRevenue: number;
+  archivedTripsExpenses: number;
   totalExpenses: number;
   expensesPaid: number;
   expensesPending: number;
@@ -89,30 +94,51 @@ export interface LorryPeriodFinancialReport {
   chartData: { name: string; tripId: string; revenue: number; expenses: number; profit: number }[];
 }
 
-function getUniqueTripInvoices(lorryId: string, tripId: string): LorryInvoice[] {
+/**
+ * Reads trip-linked invoices EXCLUSIVELY from authoritative InvoiceService.
+ * Never merges legacy LorryRecordsService data (prevents duplicate revenue).
+ */
+function getUniqueTripInvoices(lorryId: string, tripId: string): {
+  records: InvoiceRecord[];
+  viewInvoices: LorryInvoice[];
+} {
   const seen = new Set<string>();
-  const result: LorryInvoice[] = [];
-  for (const inv of LorryRecordsService.getInvoices(lorryId)) {
-    if (inv.lorryId !== lorryId || inv.tripRef !== tripId) continue;
-    const dedupeKey = `${inv.id}|${inv.invoiceNo}`;
+  const records: InvoiceRecord[] = [];
+  const viewInvoices: LorryInvoice[] = [];
+
+  for (const inv of InvoiceService.getInvoicesByLorryId(lorryId)) {
+    if (inv.lorryId !== lorryId || inv.tripId !== tripId) continue;
+    const dedupeKey = `${inv.invoiceId}|${inv.invoiceNumber}`;
     if (seen.has(dedupeKey)) continue;
     seen.add(dedupeKey);
-    result.push(inv);
+    records.push(inv);
+    viewInvoices.push({
+      id: inv.invoiceId,
+      lorryId: inv.lorryId,
+      invoiceNo: inv.invoiceNumber,
+      date: inv.invoiceDate,
+      dueDate: inv.dueDate,
+      client: inv.customer.name,
+      tripRef: inv.tripId || tripId,
+      amount: inv.subtotal,
+      additionalCharges: inv.tax,
+      amountReceived: inv.amountPaid,
+      status:
+        inv.paymentStatus === 'PAID'
+          ? 'Paid'
+          : inv.paymentStatus === 'OVERDUE'
+            ? 'Overdue'
+            : 'Pending',
+    });
   }
-  return result;
-}
-
-function invoiceCashReceived(inv: LorryInvoice): number {
-  const total = round2(inv.amount + (inv.additionalCharges ?? 0));
-  if (inv.status === 'Paid') return total;
-  if (typeof inv.amountReceived === 'number' && Number.isFinite(inv.amountReceived) && inv.amountReceived > 0) {
-    return round2(Math.min(total, inv.amountReceived));
-  }
-  return 0;
+  return { records, viewInvoices };
 }
 
 /**
  * Builds an accurate, read-only financial statement for a single trip.
+ * - Reads revenue & payments strictly from InvoiceService.
+ * - Reads actual fuel strictly from FuelReceiptService (never estimates).
+ * - Reads maintenance/driver/toll costs strictly from MaintenanceService.
  * - Never counts the same invoice or expense twice.
  * - Never auto-assigns unlinked expenses to a trip.
  * - Keeps Revenue Earned, Cash Received, Expenses Incurred, and Expenses Paid strictly separate.
@@ -127,13 +153,13 @@ export function buildTripFinancialStatement(
     (e) => e.lorryId === lorryId && e.tripId === trip.id
   );
 
-  // Deduplicated invoices for this trip
-  const invoices = getUniqueTripInvoices(lorryId, trip.id);
-  const freightAmount = round2(invoices.reduce((s, i) => s + i.amount, 0));
-  const additionalCharges = round2(invoices.reduce((s, i) => s + (i.additionalCharges ?? 0), 0));
-  const totalRevenue = round2(freightAmount + additionalCharges);
-  const customerReceived = round2(invoices.reduce((s, i) => s + invoiceCashReceived(i), 0));
-  const customerPending = round2(Math.max(0, totalRevenue - customerReceived));
+  // Authoritative deduplicated invoices from InvoiceService
+  const { records: authInvoices, viewInvoices: invoices } = getUniqueTripInvoices(lorryId, trip.id);
+  const freightAmount = round2(authInvoices.reduce((s, i) => s + i.subtotal, 0));
+  const additionalCharges = round2(authInvoices.reduce((s, i) => s + i.tax, 0));
+  const totalRevenue = round2(authInvoices.reduce((s, i) => s + i.totalAmount, 0));
+  const customerReceived = round2(authInvoices.reduce((s, i) => s + i.amountPaid, 0));
+  const customerPending = round2(authInvoices.reduce((s, i) => s + i.outstandingAmount, 0));
 
   // Individual diesel purchases linked strictly to this trip
   const dieselReceipts = FuelReceiptService.getByLorryId(lorryId).filter(
@@ -270,33 +296,69 @@ export function buildLorryPeriodFinancialReport(
         : `Year ${selection.year}`;
 
   const allExpenses = getLorryExpenseItems(lorryId);
-  const allTrips = TripService.getByLorryId(lorryId);
-  const periodTrips = allTrips.filter((t) => matchesDate(t.startDate));
+  const allTripsIncludingArchived = TripService.getByLorryId(lorryId, { includeArchived: true });
+  const activeTrips = allTripsIncludingArchived.filter((t) => !t.archivedAt);
+  const archivedTrips = allTripsIncludingArchived.filter((t) => Boolean(t.archivedAt));
+
+  const periodTrips = activeTrips.filter((t) => matchesDate(t.startDate));
   const statements = periodTrips.map((t) =>
     buildTripFinancialStatement(lorryId, t, allExpenses)
   );
 
-  // Unassigned lorry expenses in the same period (never guessed into trips)
+  // Archived trips in this period (excluded from active `trips`, but preserved in financial totals)
+  const archivedPeriodTrips = archivedTrips.filter((t) => matchesDate(t.startDate));
+  const archivedStatements = archivedPeriodTrips.map((t) =>
+    buildTripFinancialStatement(lorryId, t, allExpenses)
+  );
+
+  // Track every expense already accounted for by active or archived period trips to prevent double-counting
+  const accountedExpenseKeys = new Set<string>();
+  for (const s of statements) {
+    for (const e of s.expenses) accountedExpenseKeys.add(e.uniqueKey);
+  }
+  for (const s of archivedStatements) {
+    for (const e of s.expenses) accountedExpenseKeys.add(e.uniqueKey);
+  }
+
+  // Unassigned lorry expenses in the same period + any orphaned archived-trip expenses dated in this period
+  const archivedTripIds = new Set(archivedTrips.map((t) => t.id));
   const unassignedExpenses = allExpenses.filter(
-    (e) => !e.tripId && matchesDate(e.date)
+    (e) =>
+      !accountedExpenseKeys.has(e.uniqueKey) &&
+      (!e.tripId || archivedTripIds.has(e.tripId)) &&
+      matchesDate(e.date)
   );
   const unassignedExpensesTotal = round2(
     unassignedExpenses.reduce((s, e) => s + e.amount, 0)
   );
 
-  const totalRevenue = round2(statements.reduce((s, t) => s + t.totalRevenue, 0));
-  const customerReceived = round2(statements.reduce((s, t) => s + t.customerReceived, 0));
-  const customerPending = round2(statements.reduce((s, t) => s + t.customerPending, 0));
+  const archivedTripsCount = archivedStatements.length;
+  const archivedTripsRevenue = round2(archivedStatements.reduce((s, t) => s + t.totalRevenue, 0));
+  const archivedTripsExpenses = round2(archivedStatements.reduce((s, t) => s + t.totalExpenses, 0));
+
+  const totalRevenue = round2(
+    statements.reduce((s, t) => s + t.totalRevenue, 0) + archivedTripsRevenue
+  );
+  const customerReceived = round2(
+    statements.reduce((s, t) => s + t.customerReceived, 0) +
+      archivedStatements.reduce((s, t) => s + t.customerReceived, 0)
+  );
+  const customerPending = round2(
+    statements.reduce((s, t) => s + t.customerPending, 0) +
+      archivedStatements.reduce((s, t) => s + t.customerPending, 0)
+  );
   const tripExpensesTotal = round2(statements.reduce((s, t) => s + t.totalExpenses, 0));
-  const totalExpenses = round2(tripExpensesTotal + unassignedExpensesTotal);
+  const totalExpenses = round2(tripExpensesTotal + archivedTripsExpenses + unassignedExpensesTotal);
 
   const tripPaid = statements.reduce((s, t) => s + t.expensesPaid, 0);
+  const archivedPaid = archivedStatements.reduce((s, t) => s + t.expensesPaid, 0);
   const unassignedPaid = unassignedExpenses.reduce((s, e) => s + e.paidAmount, 0);
-  const expensesPaid = round2(tripPaid + unassignedPaid);
+  const expensesPaid = round2(tripPaid + archivedPaid + unassignedPaid);
 
   const tripPending = statements.reduce((s, t) => s + t.expensesPending, 0);
+  const archivedPending = archivedStatements.reduce((s, t) => s + t.expensesPending, 0);
   const unassignedPending = unassignedExpenses.reduce((s, e) => s + e.unpaidAmount, 0);
-  const expensesPending = round2(tripPending + unassignedPending);
+  const expensesPending = round2(tripPending + archivedPending + unassignedPending);
 
   const netProfit = round2(totalRevenue - totalExpenses);
   const profitMarginPct = totalRevenue > 0 ? round2((netProfit / totalRevenue) * 100) : null;
@@ -313,7 +375,7 @@ export function buildLorryPeriodFinancialReport(
 
   const lossMakingTrips = completeStatements.filter((s) => s.netProfit < 0);
 
-  // Category breakdown across period trips + unassigned period expenses
+  // Category breakdown across active period trips + archived period trips + unassigned period expenses
   const cat = {
     diesel: 0,
     repairs: 0,
@@ -323,7 +385,7 @@ export function buildLorryPeriodFinancialReport(
     tollsParking: 0,
     other: 0,
   };
-  for (const s of statements) {
+  for (const s of [...statements, ...archivedStatements]) {
     cat.diesel += s.categoryTotals.diesel;
     cat.repairs += s.categoryTotals.repairs;
     cat.service += s.categoryTotals.serviceAndParts;
@@ -376,6 +438,9 @@ export function buildLorryPeriodFinancialReport(
     tripExpensesTotal,
     unassignedExpenses,
     unassignedExpensesTotal,
+    archivedTripsCount,
+    archivedTripsRevenue,
+    archivedTripsExpenses,
     totalExpenses,
     expensesPaid,
     expensesPending,
