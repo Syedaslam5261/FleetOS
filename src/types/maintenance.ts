@@ -156,6 +156,43 @@ export interface OtherExpenseRecord {
   updatedAt: string;
 }
 
+export type MaintenanceReminderType =
+  | 'Service'
+  | 'Oil Change'
+  | 'Tyres'
+  | 'Brakes'
+  | 'Insurance'
+  | 'RC / Fitness'
+  | 'PUC'
+  | 'Other';
+
+export type MaintenanceReminderStatus =
+  | 'UPCOMING'
+  | 'DUE_SOON'
+  | 'OVERDUE'
+  | 'COMPLETED';
+
+/**
+ * Non-financial maintenance reminder / scheduled alert.
+ * Never included in expense aggregation or financial reports.
+ */
+export interface MaintenanceReminderRecord {
+  id: string;
+  ownerId?: string;
+  lorryId: string;
+  category: 'REMINDER';
+  title: string;
+  reminderType: MaintenanceReminderType;
+  dueDate?: string; // YYYY-MM-DD
+  dueOdometerKm?: number;
+  status: MaintenanceReminderStatus;
+  notes?: string;
+  completedAt?: string; // ISO UTC
+  isDemoSeed?: boolean;
+  createdAt: string;
+  updatedAt: string;
+}
+
 export type CostReportFilter = 'trip' | 'weekly' | 'monthly' | 'yearly';
 
 export interface ConsolidatedCostEntry {

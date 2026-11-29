@@ -45,6 +45,7 @@ import {
 } from '../../components/maintenance/MaintenanceDashboardSection';
 import { ProblemsRepairsSection } from '../../components/maintenance/ProblemsRepairsSection';
 import { ServicePartsSection } from '../../components/maintenance/ServicePartsSection';
+import { MaintenanceRemindersSection } from '../../components/maintenance/MaintenanceRemindersSection';
 import { DriverPaymentsSection } from '../../components/maintenance/DriverPaymentsSection';
 import { LoadHandlingSection } from '../../components/maintenance/LoadHandlingSection';
 import { OtherExpensesSection } from '../../components/maintenance/OtherExpensesSection';
@@ -77,6 +78,7 @@ const DIESEL_SUBSECTIONS = [
 const MAINTENANCE_SUBSECTIONS: { key: MaintenanceSubKey | 'documents'; label: string }[] = [
   { key: 'problems', label: 'Problems & Repairs' },
   { key: 'service', label: 'Service & Parts' },
+  { key: 'reminders', label: 'Maintenance Reminders' },
   { key: 'driver-payments', label: 'Driver Payments' },
   { key: 'load-handling', label: 'Load & Handling Expenses' },
   { key: 'other-expenses', label: 'Other Lorry Expenses' },
@@ -518,72 +520,78 @@ export const LorryProfilePage: React.FC = () => {
                   </h1>
                 </div>
 
-                {activeMaintenanceSub === 'problems' && (
-                  <ProblemsRepairsSection key={lorry.id} lorry={lorry} />
-                )}
-                {activeMaintenanceSub === 'service' && (
-                  <ServicePartsSection key={lorry.id} lorry={lorry} />
-                )}
-                {activeMaintenanceSub === 'driver-payments' && (
-                  <DriverPaymentsSection key={lorry.id} lorry={lorry} />
-                )}
-                {activeMaintenanceSub === 'load-handling' && (
-                  <LoadHandlingSection key={lorry.id} lorry={lorry} />
-                )}
-                {activeMaintenanceSub === 'other-expenses' && (
-                  <OtherExpensesSection key={lorry.id} lorry={lorry} />
-                )}
-                {activeMaintenanceSub === 'cost-reports' && (
-                  <MaintenanceCostReportsSection key={lorry.id} lorry={lorry} />
-                )}
-                {activeMaintenanceSub === 'documents' && (
-                  <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
-                    <div>
-                      <h2 className="text-base font-bold text-slate-900">
-                        Insurance, RC &amp; Compliance —{' '}
-                        <span className="font-mono">{lorry.registrationNumber}</span>
-                      </h2>
-                      <p className="text-xs text-slate-500">
-                        Document metadata stored on this lorry&apos;s master record. Edit lorry details in Lorry Management to update expiry dates.
-                      </p>
-                    </div>
-                    <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
-                      {[
-                        {
-                          label: 'Registration Certificate (RC)',
-                          expiry: lorry.registrationExpiryDate,
-                          file: lorry.rcDocument?.name,
-                        },
-                        {
-                          label: 'Commercial Vehicle Insurance',
-                          expiry: lorry.insuranceExpiryDate,
-                          file: lorry.insuranceDocument?.name,
-                        },
-                        {
-                          label: 'Fitness Certificate',
-                          expiry: undefined,
-                          file: lorry.fitnessDocument?.name,
-                        },
-                        {
-                          label: 'PUC & National Permit',
-                          expiry: undefined,
-                          file: lorry.permitDocument?.name || lorry.pucDocument?.name,
-                        },
-                      ].map((doc) => (
-                        <div
-                          key={doc.label}
-                          className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-1"
-                        >
-                          <p className="text-xs font-bold text-slate-900">{doc.label}</p>
-                          <p className="text-xs text-slate-600">
-                            Expiry: <strong>{doc.expiry ?? 'Not recorded'}</strong>
-                          </p>
-                          <p className="text-[11px] text-slate-500">
-                            File: {doc.file ?? 'No document uploaded'}
+                {activeMaintenanceSub === 'reminders' ? (
+                  <MaintenanceRemindersSection key={lorry.id} lorry={lorry} />
+                ) : (
+                  <div className="fleetos-dark-surface rounded-3xl p-4 sm:p-6">
+                    {activeMaintenanceSub === 'problems' && (
+                      <ProblemsRepairsSection key={lorry.id} lorry={lorry} />
+                    )}
+                    {activeMaintenanceSub === 'service' && (
+                      <ServicePartsSection key={lorry.id} lorry={lorry} />
+                    )}
+                    {activeMaintenanceSub === 'driver-payments' && (
+                      <DriverPaymentsSection key={lorry.id} lorry={lorry} />
+                    )}
+                    {activeMaintenanceSub === 'load-handling' && (
+                      <LoadHandlingSection key={lorry.id} lorry={lorry} />
+                    )}
+                    {activeMaintenanceSub === 'other-expenses' && (
+                      <OtherExpensesSection key={lorry.id} lorry={lorry} />
+                    )}
+                    {activeMaintenanceSub === 'cost-reports' && (
+                      <MaintenanceCostReportsSection key={lorry.id} lorry={lorry} />
+                    )}
+                    {activeMaintenanceSub === 'documents' && (
+                      <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-4">
+                        <div>
+                          <h2 className="text-base font-bold text-slate-900">
+                            Insurance, RC &amp; Compliance —{' '}
+                            <span className="font-mono">{lorry.registrationNumber}</span>
+                          </h2>
+                          <p className="text-xs text-slate-500">
+                            Document metadata stored on this lorry&apos;s master record. Edit lorry details in Lorry Management to update expiry dates.
                           </p>
                         </div>
-                      ))}
-                    </div>
+                        <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                          {[
+                            {
+                              label: 'Registration Certificate (RC)',
+                              expiry: lorry.registrationExpiryDate,
+                              file: lorry.rcDocument?.name,
+                            },
+                            {
+                              label: 'Commercial Vehicle Insurance',
+                              expiry: lorry.insuranceExpiryDate,
+                              file: lorry.insuranceDocument?.name,
+                            },
+                            {
+                              label: 'Fitness Certificate',
+                              expiry: undefined,
+                              file: lorry.fitnessDocument?.name,
+                            },
+                            {
+                              label: 'PUC & National Permit',
+                              expiry: undefined,
+                              file: lorry.permitDocument?.name || lorry.pucDocument?.name,
+                            },
+                          ].map((doc) => (
+                            <div
+                              key={doc.label}
+                              className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-1"
+                            >
+                              <p className="text-xs font-bold text-slate-900">{doc.label}</p>
+                              <p className="text-xs text-slate-600">
+                                Expiry: <strong>{doc.expiry ?? 'Not recorded'}</strong>
+                              </p>
+                              <p className="text-[11px] text-slate-500">
+                                File: {doc.file ?? 'No document uploaded'}
+                              </p>
+                            </div>
+                          ))}
+                        </div>
+                      </div>
+                    )}
                   </div>
                 )}
               </div>

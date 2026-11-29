@@ -2,6 +2,8 @@ import {
   DriverPaymentRecord,
   HandlingChargeRecord,
   LoadDetailRecord,
+  MaintenanceReminderRecord,
+  MaintenanceReminderStatus,
   OtherExpenseRecord,
   ProblemRecord,
   ServicePartRecord,
@@ -16,6 +18,54 @@ import {
 type Listener = () => void;
 
 const round2 = (n: number) => Math.round(n * 100) / 100;
+
+const DUE_SOON_DAYS = 14;
+const DUE_SOON_KM = 1000;
+
+/**
+ * Derives live reminder status strictly from dueDate and provided currentOdometerKm.
+ * Never invents or guesses odometer readings when unavailable.
+ */
+export function deriveReminderStatus(
+  reminder: Pick<MaintenanceReminderRecord, 'status' | 'completedAt' | 'dueDate' | 'dueOdometerKm'>,
+  currentOdometerKm?: number,
+  referenceDateIso?: string
+): MaintenanceReminderStatus {
+  if (reminder.completedAt || reminder.status === 'COMPLETED') {
+    return 'COMPLETED';
+  }
+
+  let dateLevel: 0 | 1 | 2 = 0; // 0 = UPCOMING, 1 = DUE_SOON, 2 = OVERDUE
+  if (reminder.dueDate) {
+    const todayStr = (referenceDateIso || new Date().toISOString()).slice(0, 10);
+    const todayMs = Date.parse(`${todayStr}T00:00:00Z`);
+    const dueMs = Date.parse(`${reminder.dueDate}T00:00:00Z`);
+    if (Number.isFinite(todayMs) && Number.isFinite(dueMs)) {
+      const diffDays = Math.floor((dueMs - todayMs) / (1000 * 60 * 60 * 24));
+      if (diffDays < 0) dateLevel = 2;
+      else if (diffDays <= DUE_SOON_DAYS) dateLevel = 1;
+    }
+  }
+
+  let odoLevel: 0 | 1 | 2 = 0;
+  if (
+    typeof reminder.dueOdometerKm === 'number' &&
+    Number.isFinite(reminder.dueOdometerKm) &&
+    reminder.dueOdometerKm > 0 &&
+    typeof currentOdometerKm === 'number' &&
+    Number.isFinite(currentOdometerKm) &&
+    currentOdometerKm > 0
+  ) {
+    const remainingKm = reminder.dueOdometerKm - currentOdometerKm;
+    if (remainingKm <= 0) odoLevel = 2;
+    else if (remainingKm <= DUE_SOON_KM) odoLevel = 1;
+  }
+
+  const level = Math.max(dateLevel, odoLevel);
+  if (level === 2) return 'OVERDUE';
+  if (level === 1) return 'DUE_SOON';
+  return 'UPCOMING';
+}
 
 /**
  * Exact Driver Payment calculation rules:
@@ -123,6 +173,67 @@ const SEED_PROBLEMS: ProblemRecord[] = [
     tripId: 'TRP-2026-305',
     createdAt: nowIso,
     updatedAt: nowIso,
+  },
+  // Illustrative Demo Maintenance Record for LR-010 (AP 28 TX 9012)
+  {
+    id: 'PRB-DEMO-010',
+    lorryId: 'LR-010',
+    category: 'REPAIR',
+    problemType: 'Brake problem',
+    description: 'Demo: Scheduled air brake chamber inspection and lining replacement at Vijayawada service yard.',
+    date: '2026-11-28',
+    location: 'Autonagar Service Yard, Vijayawada',
+    workshopName: 'BharatBenz Authorised Service, Vijayawada',
+    repairCost: 8500,
+    status: 'In Progress',
+    paymentStatus: 'UNPAID',
+    createdAt: '2026-11-28T08:30:00.000Z',
+    updatedAt: '2026-11-28T08:30:00.000Z',
+  },
+];
+
+const SEED_REMINDERS: MaintenanceReminderRecord[] = [
+  {
+    id: 'REM-DEMO-010A',
+    lorryId: 'LR-010',
+    category: 'REMINDER',
+    title: '70,000 km Periodic Engine Oil & Filter Service',
+    reminderType: 'Oil Change',
+    dueDate: '2026-12-08',
+    dueOdometerKm: 70000,
+    status: 'DUE_SOON',
+    notes: 'Demo reminder — schedule oil change once brake work completes.',
+    isDemoSeed: true,
+    createdAt: '2026-11-28T08:30:00.000Z',
+    updatedAt: '2026-11-28T08:30:00.000Z',
+  },
+  {
+    id: 'REM-DEMO-010B',
+    lorryId: 'LR-010',
+    category: 'REMINDER',
+    title: 'Front Axle Tyre Rotation & Wheel Alignment',
+    reminderType: 'Tyres',
+    dueDate: '2026-11-20',
+    dueOdometerKm: 68500,
+    status: 'OVERDUE',
+    notes: 'Demo reminder — overdue by date and odometer reading.',
+    isDemoSeed: true,
+    createdAt: '2026-11-10T09:00:00.000Z',
+    updatedAt: '2026-11-10T09:00:00.000Z',
+  },
+  {
+    id: 'REM-DEMO-001A',
+    lorryId: 'LR-001',
+    category: 'REMINDER',
+    title: 'Periodic 150,000 km Preventive Service',
+    reminderType: 'Service',
+    dueDate: '2027-02-08',
+    dueOdometerKm: 150500,
+    status: 'UPCOMING',
+    notes: 'Demo reminder linked to next scheduled service interval.',
+    isDemoSeed: true,
+    createdAt: '2026-11-08T14:00:00.000Z',
+    updatedAt: '2026-11-08T14:00:00.000Z',
   },
 ];
 
@@ -373,6 +484,7 @@ interface MaintenanceStoreSnapshot {
   loadDetails: LoadDetailRecord[];
   handlingCharges: HandlingChargeRecord[];
   otherExpenses: OtherExpenseRecord[];
+  reminders?: MaintenanceReminderRecord[];
   seq: number;
 }
 
@@ -399,6 +511,7 @@ const maintenanceStorage = createVersionedStorage<MaintenanceStoreSnapshot>({
       loadDetails: ensureOwnerId(Array.isArray(s.loadDetails) ? s.loadDetails : [], DEMO_OWNER_ID),
       handlingCharges: ensureOwnerId(Array.isArray(s.handlingCharges) ? s.handlingCharges : [], DEMO_OWNER_ID),
       otherExpenses: ensureOwnerId(Array.isArray(s.otherExpenses) ? s.otherExpenses : [], DEMO_OWNER_ID),
+      reminders: ensureOwnerId(Array.isArray(s.reminders) ? s.reminders : [], DEMO_OWNER_ID),
       seq: typeof s.seq === 'number' && s.seq >= 100 ? s.seq : 200,
     };
   },
@@ -430,6 +543,7 @@ class MaintenanceServiceClass {
   private loadDetails: LoadDetailRecord[] = [];
   private handlingCharges: HandlingChargeRecord[] = [];
   private otherExpenses: OtherExpenseRecord[] = [];
+  private reminders: MaintenanceReminderRecord[] = [];
   private listeners: Set<Listener> = new Set();
   private seq = 100;
   private lastStorageError: string | null = null;
@@ -447,8 +561,25 @@ class MaintenanceServiceClass {
       this.loadDetails = ensureOwnerId(loaded.data.loadDetails, DEMO_OWNER_ID);
       this.handlingCharges = ensureOwnerId(loaded.data.handlingCharges, DEMO_OWNER_ID);
       this.otherExpenses = ensureOwnerId(loaded.data.otherExpenses, DEMO_OWNER_ID);
+      const hasRemindersField = Array.isArray(loaded.data.reminders);
+      this.reminders = ensureOwnerId(
+        hasRemindersField ? loaded.data.reminders! : [...SEED_REMINDERS],
+        DEMO_OWNER_ID
+      );
+      // Gently seed illustrative LR-010 demo problem only if upgrading from pre-4C storage and LR-010 has none
+      let upgraded = !hasRemindersField;
+      if (!this.problems.some((p) => p.lorryId === 'LR-010')) {
+        const lr010Seed = SEED_PROBLEMS.filter((p) => p.lorryId === 'LR-010');
+        if (lr010Seed.length > 0) {
+          this.problems = [...ensureOwnerId(lr010Seed, DEMO_OWNER_ID), ...this.problems];
+          upgraded = true;
+        }
+      }
       this.seq = typeof loaded.data.seq === 'number' ? loaded.data.seq : 200;
       this.lastStorageError = null;
+      if (upgraded) {
+        this.persist();
+      }
     } else if (loaded.status === 'corrupted') {
       this.loadDemoSeed();
       this.lastStorageError = loaded.error;
@@ -466,6 +597,7 @@ class MaintenanceServiceClass {
     this.loadDetails = ensureOwnerId([...SEED_LOAD_DETAILS], DEMO_OWNER_ID);
     this.handlingCharges = ensureOwnerId([...SEED_HANDLING], DEMO_OWNER_ID);
     this.otherExpenses = ensureOwnerId([...SEED_OTHER_EXPENSES], DEMO_OWNER_ID);
+    this.reminders = ensureOwnerId([...SEED_REMINDERS], DEMO_OWNER_ID);
     this.seq = 100;
   }
 
@@ -477,6 +609,7 @@ class MaintenanceServiceClass {
       loadDetails: this.loadDetails,
       handlingCharges: this.handlingCharges,
       otherExpenses: this.otherExpenses,
+      reminders: this.reminders,
       seq: this.seq,
     });
     this.lastStorageError = res.ok ? null : (res.error ?? 'Storage error');
@@ -552,9 +685,9 @@ class MaintenanceServiceClass {
   }
 
   // --- Service & Parts ---
-  getServices(lorryId: string): ServicePartRecord[] {
+  getServices(lorryId: string, ownerId?: string): ServicePartRecord[] {
     return this.services
-      .filter((r) => r.lorryId === lorryId)
+      .filter((r) => r.lorryId === lorryId && (!ownerId || (r.ownerId ?? DEMO_OWNER_ID) === ownerId))
       .sort((a, b) => b.date.localeCompare(a.date));
   }
 
@@ -565,6 +698,7 @@ class MaintenanceServiceClass {
     const record: ServicePartRecord = {
       ...data,
       id: this.nextId('SRV'),
+      ownerId: data.ownerId || DEMO_OWNER_ID,
       category: 'SERVICE',
       labourCharges: round2(data.labourCharges),
       totalAmount: round2(data.totalAmount),
@@ -576,15 +710,40 @@ class MaintenanceServiceClass {
     return record;
   }
 
+  updateService(
+    id: string,
+    updates: Partial<Omit<ServicePartRecord, 'id' | 'lorryId' | 'category' | 'createdAt'>>
+  ): ServicePartRecord {
+    const idx = this.services.findIndex((s) => s.id === id);
+    if (idx === -1) throw new Error('Service record not found.');
+    const curr = this.services[idx];
+    const updated: ServicePartRecord = {
+      ...curr,
+      ...updates,
+      labourCharges:
+        updates.labourCharges !== undefined ? round2(updates.labourCharges) : curr.labourCharges,
+      totalAmount:
+        updates.totalAmount !== undefined ? round2(updates.totalAmount) : curr.totalAmount,
+      updatedAt: new Date().toISOString(),
+    };
+    this.services[idx] = updated;
+    this.notify();
+    return updated;
+  }
+
+  markServicePaid(id: string): ServicePartRecord {
+    return this.updateService(id, { paymentStatus: 'PAID' });
+  }
+
   deleteService(id: string): void {
     this.services = this.services.filter((s) => s.id !== id);
     this.notify();
   }
 
   // --- Driver Payments ---
-  getDriverPayments(lorryId: string): DriverPaymentRecord[] {
+  getDriverPayments(lorryId: string, ownerId?: string): DriverPaymentRecord[] {
     return this.driverPayments
-      .filter((r) => r.lorryId === lorryId)
+      .filter((r) => r.lorryId === lorryId && (!ownerId || (r.ownerId ?? DEMO_OWNER_ID) === ownerId))
       .sort((a, b) => b.date.localeCompare(a.date));
   }
 
@@ -599,6 +758,7 @@ class MaintenanceServiceClass {
     const record: DriverPaymentRecord = {
       ...data,
       id: this.nextId('DPY'),
+      ownerId: data.ownerId || DEMO_OWNER_ID,
       category: 'DRIVER_PAYMENT',
       totalEarnings,
       remainingPayable,
@@ -609,6 +769,35 @@ class MaintenanceServiceClass {
     this.driverPayments.unshift(record);
     this.notify();
     return record;
+  }
+
+  updateDriverPayment(
+    id: string,
+    updates: Partial<
+      Omit<
+        DriverPaymentRecord,
+        'id' | 'lorryId' | 'category' | 'totalEarnings' | 'remainingPayable' | 'paymentStatus' | 'createdAt'
+      >
+    >
+  ): DriverPaymentRecord {
+    const idx = this.driverPayments.findIndex((p) => p.id === id);
+    if (idx === -1) throw new Error('Driver payment record not found.');
+    const curr = this.driverPayments[idx];
+    const merged = {
+      ...curr,
+      ...updates,
+    };
+    const { totalEarnings, remainingPayable } = calculateDriverPaymentTotals(merged);
+    const updated: DriverPaymentRecord = {
+      ...merged,
+      totalEarnings,
+      remainingPayable,
+      paymentStatus: remainingPayable <= 0 ? 'PAID' : 'UNPAID',
+      updatedAt: new Date().toISOString(),
+    };
+    this.driverPayments[idx] = updated;
+    this.notify();
+    return updated;
   }
 
   settleDriverPayment(id: string): DriverPaymentRecord {
@@ -633,9 +822,9 @@ class MaintenanceServiceClass {
   }
 
   // --- Load & Handling Expenses ---
-  getLoadDetails(lorryId: string): LoadDetailRecord[] {
+  getLoadDetails(lorryId: string, ownerId?: string): LoadDetailRecord[] {
     return this.loadDetails
-      .filter((r) => r.lorryId === lorryId)
+      .filter((r) => r.lorryId === lorryId && (!ownerId || (r.ownerId ?? DEMO_OWNER_ID) === ownerId))
       .sort((a, b) => b.date.localeCompare(a.date));
   }
 
@@ -646,6 +835,7 @@ class MaintenanceServiceClass {
     const record: LoadDetailRecord = {
       ...data,
       id: this.nextId('LOD'),
+      ownerId: data.ownerId || DEMO_OWNER_ID,
       category: 'LOAD_DETAIL',
       createdAt: ts,
       updatedAt: ts,
@@ -655,9 +845,30 @@ class MaintenanceServiceClass {
     return record;
   }
 
-  getHandlingCharges(lorryId: string): HandlingChargeRecord[] {
+  updateLoadDetail(
+    id: string,
+    updates: Partial<Omit<LoadDetailRecord, 'id' | 'lorryId' | 'category' | 'createdAt'>>
+  ): LoadDetailRecord {
+    const idx = this.loadDetails.findIndex((l) => l.id === id);
+    if (idx === -1) throw new Error('Load detail record not found.');
+    const updated: LoadDetailRecord = {
+      ...this.loadDetails[idx],
+      ...updates,
+      updatedAt: new Date().toISOString(),
+    };
+    this.loadDetails[idx] = updated;
+    this.notify();
+    return updated;
+  }
+
+  deleteLoadDetail(id: string): void {
+    this.loadDetails = this.loadDetails.filter((l) => l.id !== id);
+    this.notify();
+  }
+
+  getHandlingCharges(lorryId: string, ownerId?: string): HandlingChargeRecord[] {
     return this.handlingCharges
-      .filter((r) => r.lorryId === lorryId)
+      .filter((r) => r.lorryId === lorryId && (!ownerId || (r.ownerId ?? DEMO_OWNER_ID) === ownerId))
       .sort((a, b) => b.date.localeCompare(a.date));
   }
 
@@ -668,6 +879,7 @@ class MaintenanceServiceClass {
     const record: HandlingChargeRecord = {
       ...data,
       id: this.nextId('HND'),
+      ownerId: data.ownerId || DEMO_OWNER_ID,
       category: 'HANDLING',
       labourCharges: round2(data.labourCharges),
       amount: round2(data.amount),
@@ -677,6 +889,26 @@ class MaintenanceServiceClass {
     this.handlingCharges.unshift(record);
     this.notify();
     return record;
+  }
+
+  updateHandlingCharge(
+    id: string,
+    updates: Partial<Omit<HandlingChargeRecord, 'id' | 'lorryId' | 'category' | 'createdAt'>>
+  ): HandlingChargeRecord {
+    const idx = this.handlingCharges.findIndex((h) => h.id === id);
+    if (idx === -1) throw new Error('Handling charge record not found.');
+    const curr = this.handlingCharges[idx];
+    const updated: HandlingChargeRecord = {
+      ...curr,
+      ...updates,
+      labourCharges:
+        updates.labourCharges !== undefined ? round2(updates.labourCharges) : curr.labourCharges,
+      amount: updates.amount !== undefined ? round2(updates.amount) : curr.amount,
+      updatedAt: new Date().toISOString(),
+    };
+    this.handlingCharges[idx] = updated;
+    this.notify();
+    return updated;
   }
 
   markHandlingPaid(id: string): void {
@@ -697,9 +929,9 @@ class MaintenanceServiceClass {
   }
 
   // --- Other Lorry Expenses ---
-  getOtherExpenses(lorryId: string): OtherExpenseRecord[] {
+  getOtherExpenses(lorryId: string, ownerId?: string): OtherExpenseRecord[] {
     return this.otherExpenses
-      .filter((r) => r.lorryId === lorryId)
+      .filter((r) => r.lorryId === lorryId && (!ownerId || (r.ownerId ?? DEMO_OWNER_ID) === ownerId))
       .sort((a, b) => b.date.localeCompare(a.date));
   }
 
@@ -710,6 +942,7 @@ class MaintenanceServiceClass {
     const record: OtherExpenseRecord = {
       ...data,
       id: this.nextId('OEX'),
+      ownerId: data.ownerId || DEMO_OWNER_ID,
       category: 'OTHER_EXPENSE',
       amount: round2(data.amount),
       createdAt: ts,
@@ -718,6 +951,24 @@ class MaintenanceServiceClass {
     this.otherExpenses.unshift(record);
     this.notify();
     return record;
+  }
+
+  updateOtherExpense(
+    id: string,
+    updates: Partial<Omit<OtherExpenseRecord, 'id' | 'lorryId' | 'category' | 'createdAt'>>
+  ): OtherExpenseRecord {
+    const idx = this.otherExpenses.findIndex((e) => e.id === id);
+    if (idx === -1) throw new Error('Other expense record not found.');
+    const curr = this.otherExpenses[idx];
+    const updated: OtherExpenseRecord = {
+      ...curr,
+      ...updates,
+      amount: updates.amount !== undefined ? round2(updates.amount) : curr.amount,
+      updatedAt: new Date().toISOString(),
+    };
+    this.otherExpenses[idx] = updated;
+    this.notify();
+    return updated;
   }
 
   markOtherExpensePaid(id: string): void {
@@ -734,6 +985,93 @@ class MaintenanceServiceClass {
 
   deleteOtherExpense(id: string): void {
     this.otherExpenses = this.otherExpenses.filter((e) => e.id !== id);
+    this.notify();
+  }
+
+  // --- Maintenance Reminders (Non-Financial) ---
+  getReminders(lorryId: string, ownerId?: string): MaintenanceReminderRecord[] {
+    return this.reminders
+      .filter((r) => r.lorryId === lorryId && (!ownerId || (r.ownerId ?? DEMO_OWNER_ID) === ownerId))
+      .sort((a, b) => (a.dueDate || '9999-99-99').localeCompare(b.dueDate || '9999-99-99'));
+  }
+
+  addReminder(
+    data: Omit<MaintenanceReminderRecord, 'id' | 'category' | 'status' | 'createdAt' | 'updatedAt'> & {
+      currentOdometerKm?: number;
+    }
+  ): MaintenanceReminderRecord {
+    if (!data.title.trim()) throw new Error('Reminder title is required.');
+    if (!data.dueDate && (data.dueOdometerKm === undefined || data.dueOdometerKm <= 0)) {
+      throw new Error('Provide at least a due date or a due odometer reading (km).');
+    }
+    const { currentOdometerKm, ...rest } = data;
+    const ts = new Date().toISOString();
+    const draft = {
+      ...rest,
+      title: rest.title.trim(),
+      notes: rest.notes?.trim() || undefined,
+      dueOdometerKm:
+        rest.dueOdometerKm !== undefined && Number.isFinite(rest.dueOdometerKm) && rest.dueOdometerKm > 0
+          ? Math.round(rest.dueOdometerKm)
+          : undefined,
+      status: 'UPCOMING' as MaintenanceReminderStatus,
+    };
+    const status = deriveReminderStatus(draft, currentOdometerKm);
+    const record: MaintenanceReminderRecord = {
+      ...draft,
+      id: this.nextId('REM'),
+      ownerId: rest.ownerId || DEMO_OWNER_ID,
+      category: 'REMINDER',
+      status,
+      isDemoSeed: false,
+      createdAt: ts,
+      updatedAt: ts,
+    };
+    this.reminders.unshift(record);
+    this.notify();
+    return record;
+  }
+
+  updateReminder(
+    id: string,
+    updates: Partial<
+      Omit<MaintenanceReminderRecord, 'id' | 'lorryId' | 'category' | 'createdAt'>
+    > & { currentOdometerKm?: number }
+  ): MaintenanceReminderRecord {
+    const idx = this.reminders.findIndex((r) => r.id === id);
+    if (idx === -1) throw new Error('Reminder not found.');
+    const curr = this.reminders[idx];
+    const { currentOdometerKm, ...rest } = updates;
+    const merged: MaintenanceReminderRecord = {
+      ...curr,
+      ...rest,
+      title: rest.title !== undefined ? rest.title.trim() : curr.title,
+      notes: rest.notes !== undefined ? rest.notes.trim() || undefined : curr.notes,
+      updatedAt: new Date().toISOString(),
+    };
+    merged.status = deriveReminderStatus(merged, currentOdometerKm);
+    this.reminders[idx] = merged;
+    this.notify();
+    return merged;
+  }
+
+  completeReminder(id: string): MaintenanceReminderRecord {
+    const idx = this.reminders.findIndex((r) => r.id === id);
+    if (idx === -1) throw new Error('Reminder not found.');
+    const ts = new Date().toISOString();
+    const updated: MaintenanceReminderRecord = {
+      ...this.reminders[idx],
+      status: 'COMPLETED',
+      completedAt: ts,
+      updatedAt: ts,
+    };
+    this.reminders[idx] = updated;
+    this.notify();
+    return updated;
+  }
+
+  deleteReminder(id: string): void {
+    this.reminders = this.reminders.filter((r) => r.id !== id);
     this.notify();
   }
 }

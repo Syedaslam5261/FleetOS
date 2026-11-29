@@ -194,6 +194,15 @@ export const ServicePartsSection: React.FC<ServicePartsSectionProps> = ({ lorry 
                     >
                       {srv.paymentStatus}
                     </span>
+                    {srv.paymentStatus === 'UNPAID' && (
+                      <button
+                        type="button"
+                        onClick={() => MaintenanceService.markServicePaid(srv.id)}
+                        className="rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300 hover:bg-emerald-500/25"
+                      >
+                        Mark Paid
+                      </button>
+                    )}
                     {srv.tripId && (
                       <span className="rounded bg-slate-100 px-2 py-0.5 font-mono text-[11px] font-semibold text-slate-700">
                         {srv.tripId}
