@@ -528,6 +528,16 @@ class FuelReceiptServiceClass {
     if (!Number.isFinite(data.totalAmount) || data.totalAmount <= 0) {
       throw new Error('Total amount must be greater than zero.');
     }
+    const expectedTotal = data.dieselLitres * data.pricePerLitre;
+    const maxDiff = Math.max(5, expectedTotal * 0.05);
+    if (Math.abs(data.totalAmount - expectedTotal) > maxDiff) {
+      throw new Error(
+        `Total amount (₹${data.totalAmount.toFixed(2)}) is inconsistent with ${data.dieselLitres} L × ₹${data.pricePerLitre}/L (expected ~₹${expectedTotal.toFixed(2)}).`
+      );
+    }
+    if (data.odometerReadingKm !== undefined && (!Number.isFinite(data.odometerReadingKm) || data.odometerReadingKm < 0)) {
+      throw new Error('Odometer reading must be a non-negative number.');
+    }
     if (data.paymentStatus === 'PAID' && (!data.paymentDate || !data.paymentMethod)) {
       throw new Error('Payment date and payment method are required when status is PAID.');
     }
@@ -544,6 +554,9 @@ class FuelReceiptServiceClass {
       receiptNumber: cleanNo,
       fuelStation: data.fuelStation.trim(),
       stationLocation: data.stationLocation?.trim() || undefined,
+      odometerReadingKm:
+        data.odometerReadingKm !== undefined ? Math.round(data.odometerReadingKm) : undefined,
+      notes: data.notes?.trim() || undefined,
       tripId: data.tripId || undefined,
       paymentDate: data.paymentStatus === 'PAID' ? data.paymentDate : undefined,
       paymentMethod: data.paymentStatus === 'PAID' ? data.paymentMethod : undefined,
@@ -590,6 +603,8 @@ class FuelReceiptServiceClass {
       dieselLitres: number;
       pricePerLitre: number;
       totalAmount: number;
+      odometerReadingKm?: number;
+      notes?: string;
     }
   ): FuelReceiptRecord {
     const idx = this.receipts.findIndex((r) => r.id === receiptId);
@@ -608,6 +623,13 @@ class FuelReceiptServiceClass {
     }
     if (!Number.isFinite(updates.totalAmount) || updates.totalAmount <= 0) {
       throw new Error('Total amount must be greater than zero.');
+    }
+    const expectedTotal = updates.dieselLitres * updates.pricePerLitre;
+    const maxDiff = Math.max(5, expectedTotal * 0.05);
+    if (Math.abs(updates.totalAmount - expectedTotal) > maxDiff) {
+      throw new Error(
+        `Total amount (₹${updates.totalAmount.toFixed(2)}) is inconsistent with ${updates.dieselLitres} L × ₹${updates.pricePerLitre}/L (expected ~₹${expectedTotal.toFixed(2)}).`
+      );
     }
 
     const dup = this.receipts.some(
@@ -631,12 +653,26 @@ class FuelReceiptServiceClass {
       dieselLitres: round2(updates.dieselLitres),
       pricePerLitre: round2(updates.pricePerLitre),
       totalAmount: round2(updates.totalAmount),
+      odometerReadingKm:
+        updates.odometerReadingKm !== undefined && Number.isFinite(updates.odometerReadingKm)
+          ? Math.round(updates.odometerReadingKm)
+          : existing.odometerReadingKm,
+      notes: updates.notes !== undefined ? updates.notes.trim() || undefined : existing.notes,
     };
 
     this.receipts[idx] = updated;
     this.persist();
     this.notify();
     return updated;
+  }
+
+  deleteReceipt(receiptId: string): boolean {
+    const before = this.receipts.length;
+    this.receipts = this.receipts.filter((r) => r.id !== receiptId);
+    if (this.receipts.length === before) return false;
+    this.persist();
+    this.notify();
+    return true;
   }
 }
 

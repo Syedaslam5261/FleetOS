@@ -528,15 +528,21 @@ export const PurchasedDieselReportsSection: React.FC<PurchasedDieselReportsSecti
         </div>
       </div>
 
-      {/* Four Purchase Summary Cards (Light grey/white clean cards, Paid & Unpaid split clearly) */}
+      {/* Purchase Summary Cards: Purchases, Avg Price/L, Total Litres, Total Spend */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 shadow-sm">
           <div className="flex items-center justify-between">
-            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Trips in Period</span>
-            <Route className="h-4 w-4 text-blue-600" />
+            <span className="text-xs font-semibold uppercase tracking-wider text-slate-500">Purchases &amp; Avg Price</span>
+            <Receipt className="h-4 w-4 text-amber-600" />
           </div>
-          <p className="mt-2 font-mono text-2xl font-bold text-slate-900">{activeSummary.tripsCount}</p>
-          <p className="mt-1 text-[11px] text-slate-500">{activeScopeLabel}</p>
+          <p className="mt-2 font-mono text-2xl font-bold text-slate-900">
+            {activeSummary.totalLitres > 0
+              ? `₹${(activeSummary.totalAmount / activeSummary.totalLitres).toFixed(2)}/L`
+              : '—'}
+          </p>
+          <p className="mt-1 text-[11px] text-slate-500">
+            {activeSummary.purchaseEntries} {activeSummary.purchaseEntries === 1 ? 'purchase' : 'purchases'} · {activeSummary.tripsCount} trips · {activeScopeLabel}
+          </p>
         </div>
 
         <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 shadow-sm">

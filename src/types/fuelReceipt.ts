@@ -34,6 +34,8 @@ export interface FuelReceiptRecord {
   dieselLitres: number;
   pricePerLitre: number;
   totalAmount: number;
+  odometerReadingKm?: number;
+  notes?: string;
   gstDetails?: string;
   paymentStatus: ReceiptPaymentStatus;
   paymentDate?: string; // YYYY-MM-DD, required when PAID

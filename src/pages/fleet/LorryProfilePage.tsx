@@ -38,6 +38,7 @@ import { FuelCalculatorSection } from '../../components/diesel/FuelCalculatorSec
 import { FuelReceiptsSection } from '../../components/diesel/FuelReceiptsSection';
 import { FuelReceiptScannerSection } from '../../components/diesel/FuelReceiptScannerSection';
 import { PurchasedDieselReportsSection } from '../../components/diesel/PurchasedDieselReportsSection';
+import { SavedFuelSection } from '../../components/diesel/SavedFuelSection';
 import {
   MaintenanceDashboardSection,
   MaintenanceSubKey,
@@ -397,17 +398,21 @@ export const LorryProfilePage: React.FC = () => {
                     </nav>
                     <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
                       {activeDieselSub === 'calculator'
-                        ? 'Fuel Calculator'
+                        ? navState?.fromServiceId === 'saved-fuel'
+                          ? 'Saved Fuel Estimates'
+                          : 'Diesel Calculator'
                         : activeDieselSub === 'reports'
                           ? 'Purchased Diesel Reports'
-                          : 'Smart Fuel Receipt Scanner'}
+                          : 'Add Fuel & Receipt Scanner'}
                     </h1>
                     <p className="text-xs text-slate-500">
                       {activeDieselSub === 'calculator'
-                        ? "Plan your truck's fuel requirements and trip expenses."
+                        ? navState?.fromServiceId === 'saved-fuel'
+                          ? 'Saved trip fuel estimates for this lorry (strictly separate from actual diesel purchases).'
+                          : "Plan your truck's fuel requirements and trip cost estimates."
                         : activeDieselSub === 'reports'
-                          ? 'Track every diesel purchase, receipt and payment for your lorries.'
-                          : 'Capture or upload a diesel receipt, verify OCR-extracted fields, and confirm payment status.'}
+                          ? 'Track actual diesel purchases, average price per litre, receipts, and trip-wise spend.'
+                          : 'Log a manual fuel purchase or scan a diesel receipt with OCR, verify fields, and confirm payment status.'}
                     </p>
                   </div>
                 ) : (
@@ -417,9 +422,23 @@ export const LorryProfilePage: React.FC = () => {
                   </div>
                 )}
 
-                {activeDieselSub === 'calculator' && (
-                  <FuelCalculatorSection key={lorry.id} lorry={lorry} />
-                )}
+                {activeDieselSub === 'calculator' &&
+                  (navState?.fromServiceId === 'saved-fuel' ? (
+                    <SavedFuelSection
+                      key={`${lorry.id}-saved`}
+                      lorry={lorry}
+                      onOpenCalculator={() =>
+                        navigate(`/fleet/${lorry.id}/diesel/calculator`, {
+                          state: {
+                            ...navState,
+                            fromServiceId: 'diesel-calculator',
+                          },
+                        })
+                      }
+                    />
+                  ) : (
+                    <FuelCalculatorSection key={lorry.id} lorry={lorry} />
+                  ))}
                 {activeDieselSub === 'receipts' && (
                   <FuelReceiptsSection
                     key={lorry.id}

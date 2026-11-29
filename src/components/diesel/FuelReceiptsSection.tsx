@@ -49,6 +49,8 @@ export const FuelReceiptsSection: React.FC<FuelReceiptsSectionProps> = ({
   const [editLitres, setEditLitres] = useState('');
   const [editPrice, setEditPrice] = useState('');
   const [editTotal, setEditTotal] = useState('');
+  const [editOdometer, setEditOdometer] = useState('');
+  const [editNotes, setEditNotes] = useState('');
   const [editError, setEditError] = useState<string | null>(null);
 
   const openEditModal = (r: FuelReceiptRecord) => {
@@ -59,6 +61,8 @@ export const FuelReceiptsSection: React.FC<FuelReceiptsSectionProps> = ({
     setEditLitres(String(r.dieselLitres));
     setEditPrice(String(r.pricePerLitre));
     setEditTotal(String(r.totalAmount));
+    setEditOdometer(r.odometerReadingKm !== undefined ? String(r.odometerReadingKm) : '');
+    setEditNotes(r.notes || '');
     setEditError(null);
   };
 
@@ -73,12 +77,25 @@ export const FuelReceiptsSection: React.FC<FuelReceiptsSectionProps> = ({
         dieselLitres: Number(editLitres),
         pricePerLitre: Number(editPrice),
         totalAmount: Number(editTotal),
+        odometerReadingKm: editOdometer.trim() ? Number(editOdometer) : undefined,
+        notes: editNotes,
       });
       setEditingReceipt(null);
       setNotice(`Updated diesel receipt ${updated.receiptNumber}.`);
       window.setTimeout(() => setNotice(null), 4000);
     } catch (err) {
       setEditError(err instanceof Error ? err.message : 'Unable to update receipt.');
+    }
+  };
+
+  const handleDeleteEditingReceipt = () => {
+    if (!editingReceipt) return;
+    const regNo = editingReceipt.receiptNumber;
+    const ok = FuelReceiptService.deleteReceipt(editingReceipt.id);
+    if (ok) {
+      setEditingReceipt(null);
+      setNotice(`Deleted diesel receipt ${regNo}.`);
+      window.setTimeout(() => setNotice(null), 4000);
     }
   };
 
@@ -499,13 +516,46 @@ export const FuelReceiptsSection: React.FC<FuelReceiptsSectionProps> = ({
               />
             </div>
           </div>
-          <div className="flex justify-end gap-2 pt-2">
-            <Button type="button" variant="secondary" onClick={() => setEditingReceipt(null)} className="min-h-[44px]">
-              Cancel
-            </Button>
-            <Button type="submit" variant="primary" className="min-h-[44px]">
-              Save Changes
-            </Button>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Odometer (km)</label>
+              <input
+                type="number"
+                min="0"
+                step="1"
+                placeholder="Optional"
+                value={editOdometer}
+                onChange={(e) => setEditOdometer(e.target.value)}
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 font-mono text-sm"
+              />
+            </div>
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-slate-700">Notes</label>
+              <input
+                type="text"
+                placeholder="Optional remarks"
+                value={editNotes}
+                onChange={(e) => setEditNotes(e.target.value)}
+                className="min-h-[44px] w-full rounded-lg border border-slate-300 px-3 text-sm"
+              />
+            </div>
+          </div>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+            <button
+              type="button"
+              onClick={handleDeleteEditingReceipt}
+              className="min-h-[44px] rounded-lg border border-rose-200 bg-rose-50 px-3 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+            >
+              Delete Receipt
+            </button>
+            <div className="flex justify-end gap-2">
+              <Button type="button" variant="secondary" onClick={() => setEditingReceipt(null)} className="min-h-[44px]">
+                Cancel
+              </Button>
+              <Button type="submit" variant="primary" className="min-h-[44px]">
+                Save Changes
+              </Button>
+            </div>
           </div>
         </form>
       </Modal>

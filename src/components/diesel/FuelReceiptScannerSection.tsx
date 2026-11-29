@@ -81,6 +81,10 @@ export const FuelReceiptScannerSection: React.FC<FuelReceiptScannerSectionProps>
   const [dieselLitres, setDieselLitres] = useState('');
   const [pricePerLitre, setPricePerLitre] = useState('');
   const [totalAmount, setTotalAmount] = useState('');
+  const [odometerReadingKm, setOdometerReadingKm] = useState(
+    lorry.odometerReadingKm ? String(lorry.odometerReadingKm) : ''
+  );
+  const [notes, setNotes] = useState('');
   const [gstDetails, setGstDetails] = useState('');
 
   const lorryTrips = useMemo(() => TripService.getByLorryId(selectedLorryId), [selectedLorryId]);
@@ -301,6 +305,18 @@ export const FuelReceiptScannerSection: React.FC<FuelReceiptScannerSectionProps>
       setFormError('Enter a valid total amount greater than zero.');
       return;
     }
+    const expectedTotal = litres * price;
+    if (Math.abs(total - expectedTotal) > Math.max(5, expectedTotal * 0.05)) {
+      setFormError(
+        `Total amount (₹${total.toFixed(2)}) is inconsistent with ${litres} L × ₹${price}/L (expected ~₹${expectedTotal.toFixed(2)}).`
+      );
+      return;
+    }
+    const odoVal = odometerReadingKm.trim() ? Number(odometerReadingKm) : undefined;
+    if (odoVal !== undefined && (!Number.isFinite(odoVal) || odoVal < 0)) {
+      setFormError('Odometer reading must be a valid non-negative number.');
+      return;
+    }
     if (!paymentStatus) {
       setFormError('Please explicitly select Payment Status (PAID or UNPAID) before saving.');
       return;
@@ -323,6 +339,8 @@ export const FuelReceiptScannerSection: React.FC<FuelReceiptScannerSectionProps>
         dieselLitres: Math.round(litres * 100) / 100,
         pricePerLitre: Math.round(price * 100) / 100,
         totalAmount: Math.round(total * 100) / 100,
+        odometerReadingKm: odoVal,
+        notes: notes.trim() || undefined,
         gstDetails: gstDetails.trim() || undefined,
         paymentStatus,
         paymentDate: paymentStatus === 'PAID' ? paymentDate : undefined,
@@ -359,6 +377,41 @@ export const FuelReceiptScannerSection: React.FC<FuelReceiptScannerSectionProps>
         className="hidden"
         onChange={handleFileSelected}
       />
+
+      {/* Entry Method Mode Switcher: Manual Fuel Entry vs Scan Receipt (OCR) */}
+      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-800 bg-[#0e1320] p-2">
+        <button
+          type="button"
+          onClick={() => {
+            stopCamera();
+            setShowVerificationForm(true);
+            setFormError(null);
+          }}
+          className={clsx(
+            'flex-1 min-h-[44px] rounded-xl px-4 py-2 text-xs font-bold transition-all',
+            showVerificationForm && !ocrResult
+              ? 'bg-[#f5c431] text-[#0b101d] shadow-sm'
+              : 'text-slate-300 hover:bg-white/5 hover:text-white'
+          )}
+        >
+          Manual Fuel Entry
+        </button>
+        <button
+          type="button"
+          onClick={() => {
+            setShowVerificationForm(false);
+            setFormError(null);
+          }}
+          className={clsx(
+            'flex-1 min-h-[44px] rounded-xl px-4 py-2 text-xs font-bold transition-all',
+            !showVerificationForm || !!ocrResult
+              ? 'bg-[#f5c431] text-[#0b101d] shadow-sm'
+              : 'text-slate-300 hover:bg-white/5 hover:text-white'
+          )}
+        >
+          Scan Receipt (OCR)
+        </button>
+      </div>
 
       {/* STAGE 1: Capture / Upload / Preview / Scan */}
       {!showVerificationForm && (
@@ -757,6 +810,35 @@ export const FuelReceiptScannerSection: React.FC<FuelReceiptScannerSectionProps>
                   type="time"
                   value={receiptTime}
                   onChange={(e) => setReceiptTime(e.target.value)}
+                  className={inputCls}
+                />
+              </div>
+
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Odometer Reading (km, Optional)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  step="1"
+                  inputMode="numeric"
+                  placeholder="e.g. 142850"
+                  value={odometerReadingKm}
+                  onChange={(e) => setOdometerReadingKm(e.target.value)}
+                  className={`${inputCls} font-mono`}
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="mb-1 block text-xs font-semibold text-slate-700">
+                  Notes (Optional)
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Highway refuel before toll plaza"
+                  value={notes}
+                  onChange={(e) => setNotes(e.target.value)}
                   className={inputCls}
                 />
               </div>

@@ -48,16 +48,22 @@ export const FuelCalculatorSection: React.FC<FuelCalculatorSectionProps> = ({
   lorry,
   lorryFuelEntries = [],
 }) => {
-  // Derive default diesel price strictly from authoritative FuelReceiptService (never FUEL_LEDGER)
+  // Derive default diesel price from authoritative FuelReceiptService and mileage from selected lorry
   const lorryDefaults = useMemo(() => {
     const stats = summarize(lorryFuelEntries);
     const latestReceipt = FuelReceiptService.getByLorryId(lorry.id)[0];
+    const preferredMileage =
+      lorry.mileageKmPerL && lorry.mileageKmPerL > 0
+        ? lorry.mileageKmPerL.toFixed(1)
+        : stats.avgMileage
+          ? stats.avgMileage.toFixed(2)
+          : '';
     return {
-      mileage: stats.avgMileage ? stats.avgMileage.toFixed(2) : '',
+      mileage: preferredMileage,
       price: latestReceipt ? latestReceipt.pricePerLitre.toFixed(2) : '91.50',
       fullTankFills: stats.fullTankFills,
     };
-  }, [lorry.id, lorryFuelEntries]);
+  }, [lorry.id, lorry.mileageKmPerL, lorryFuelEntries]);
 
   // Section 1: Route State
   const [origin, setOrigin] = useState<RouteLocation | null>(null);
