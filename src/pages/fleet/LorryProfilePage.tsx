@@ -125,6 +125,8 @@ export const LorryProfilePage: React.FC = () => {
   const location = useLocation();
   const navState = location.state as {
     returnSheet?: SheetSectionKey;
+    fromHomeServicesPopup?: boolean;
+    returnLorryId?: string;
     fromServiceId?: string;
   } | null;
 
@@ -177,27 +179,29 @@ export const LorryProfilePage: React.FC = () => {
   };
 
   // Determine exact Back target:
-  // 1. If opened from a section bottom-sheet modal (navState.returnSheet), pop back cleanly via history (-1)
-  //    so the exact same modal, lorryId, and scroll position are restored without duplicate history entries!
-  // 2. If deep-linked directly to a service sub-screen, navigate to `/fleet/${lorry.id}?sheet=${inferredSheet}`.
-  // 3. Deeper sub-views inside Expenses (e.g. Trip P&L statement from Expenses) return to Expenses first.
+  // 1. If opened from the Phase 3 Home All Services popup (navState.fromHomeServicesPopup),
+  //    pop back cleanly via history (-1) so the exact same lorry's All Services popup and
+  //    scroll position are restored without duplicate history entries.
+  // 2. If opened from a legacy section bottom-sheet modal (navState.returnSheet), pop back via (-1).
+  // 3. Deeper sub-views inside Maintenance or Expenses return to their parent dashboard first.
+  // 4. Deep-linked top-level service screens return directly to `/fleet?services=<lorryId>`.
+  const isMaintenanceSubView = activeSection === 'maintenance' && !!activeMaintenanceSub;
+  const isExpensesTripView = activeSection === 'expenses' && !!activeExpensesTripId;
+  const popupReturnUrl = lorry ? `/fleet?services=${encodeURIComponent(lorry.id)}` : '/fleet';
+
   const backConfig: { label: string; to?: string; useHistoryBack?: boolean } = !lorry
-    ? { label: 'Back to Lorry Management', to: '/fleet' }
-    : navState?.returnSheet
-      ? { label: SHEET_LABELS[navState.returnSheet], useHistoryBack: true }
-      : activeMapsSub
-        ? { label: 'Back to Maps & GPS', to: `/fleet/${lorry.id}?sheet=maps` }
-        : activeDieselSub
-          ? { label: 'Back to Diesel Management', to: `/fleet/${lorry.id}?sheet=diesel` }
-          : activeMaintenanceSub
-            ? { label: 'Back to Maintenance', to: `/fleet/${lorry.id}?sheet=maintenance` }
-            : activeExpensesReports || activeExpensesTripId
-              ? { label: 'Back to Expenses', to: `/fleet/${lorry.id}/expenses` }
-              : activeSection === 'invoices'
-                ? { label: 'Back to Invoices', to: `/fleet/${lorry.id}?sheet=invoices` }
-                : activeSection
-                  ? { label: `Back to ${lorry.registrationNumber}`, to: `/fleet/${lorry.id}` }
-                  : { label: 'Back to Lorry Management', to: '/fleet' };
+    ? { label: 'Back to Fleet Home', to: '/fleet' }
+    : isMaintenanceSubView
+      ? { label: 'Back to Maintenance', to: `/fleet/${lorry.id}/maintenance` }
+      : isExpensesTripView
+        ? { label: 'Back to Expenses', to: `/fleet/${lorry.id}/expenses` }
+        : navState?.fromHomeServicesPopup
+          ? { label: 'Back to Services', useHistoryBack: true }
+          : navState?.returnSheet
+            ? { label: SHEET_LABELS[navState.returnSheet], useHistoryBack: true }
+            : activeSection
+              ? { label: 'Back to Services', to: popupReturnUrl }
+              : { label: 'Back to Fleet Home', to: '/fleet' };
 
   const handleBackClick = () => {
     if (backConfig.useHistoryBack) {

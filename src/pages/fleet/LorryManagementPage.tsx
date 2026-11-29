@@ -1,5 +1,5 @@
-import React, { useState, useEffect, useMemo } from 'react';
-import { useNavigate } from 'react-router-dom';
+import React, { useState, useEffect, useMemo, useCallback } from 'react';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import {
   Bell,
   CheckCircle2,
@@ -16,6 +16,10 @@ import { clsx } from 'clsx';
 import { AddLorryModal } from '../../components/fleet/AddLorryModal';
 import { DeleteLorryModal } from '../../components/fleet/DeleteLorryModal';
 import { LorryVehicleCard } from '../../components/fleet/LorryVehicleCard';
+import {
+  AllServicesPopup,
+  PopupServiceTile,
+} from '../../components/fleet/AllServicesPopup';
 import { FleetOSLogo } from '../../components/common/FleetOSBrand';
 import { Lorry } from '../../types/lorry';
 import { LorryService } from '../../services/lorryService';
@@ -31,9 +35,41 @@ const STATUS_FILTER_PILLS: Array<{ id: HomeStatusFilter; label: string }> = [
 
 export const LorryManagementPage: React.FC = () => {
   const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
 
   const [lorries, setLorries] = useState<Lorry[]>(() => LorryService.getAllLorries());
   const [metrics, setMetrics] = useState(() => LorryService.getSummaryMetrics());
+
+  // Deep-linkable All Services popup state (?services=<lorryId>)
+  const selectedPopupLorryId = searchParams.get('services');
+  const selectedPopupLorry = useMemo(() => {
+    if (!selectedPopupLorryId) return null;
+    return lorries.find((l) => l.id === selectedPopupLorryId) ?? null;
+  }, [lorries, selectedPopupLorryId]);
+
+  const handleOpenServicesPopup = useCallback(
+    (lorry: Lorry) => {
+      navigate(`/fleet?services=${encodeURIComponent(lorry.id)}`);
+    },
+    [navigate]
+  );
+
+  const handleCloseServicesPopup = useCallback(() => {
+    navigate('/fleet');
+  }, [navigate]);
+
+  const handleSelectPopupService = useCallback(
+    (lorry: Lorry, tile: PopupServiceTile) => {
+      navigate(`/fleet/${lorry.id}${tile.targetPath}`, {
+        state: {
+          fromHomeServicesPopup: true,
+          returnLorryId: lorry.id,
+          fromServiceId: tile.id,
+        },
+      });
+    },
+    [navigate]
+  );
 
   // Search & Filter State
   const [searchQuery, setSearchQuery] = useState('');
@@ -212,7 +248,7 @@ export const LorryManagementPage: React.FC = () => {
                         key={v.id}
                         onClick={() => {
                           setShowNotifications(false);
-                          navigate(`/fleet/${v.id}`);
+                          handleOpenServicesPopup(v);
                         }}
                         className="flex cursor-pointer items-center justify-between rounded-xl border border-amber-400/20 bg-amber-400/10 px-3 py-2 text-xs hover:bg-amber-400/15"
                       >
@@ -403,7 +439,7 @@ export const LorryManagementPage: React.FC = () => {
                 <LorryVehicleCard
                   key={lorry.id}
                   lorry={lorry}
-                  onSelect={(selected) => navigate(`/fleet/${selected.id}`)}
+                  onSelect={handleOpenServicesPopup}
                   onEdit={handleOpenEditModal}
                   onDelete={(target) => setLorryToDelete(target)}
                 />
@@ -412,6 +448,13 @@ export const LorryManagementPage: React.FC = () => {
           )}
         </section>
       </main>
+
+      {/* All Services Popup (Phase 3) — opens directly over Home Screen */}
+      <AllServicesPopup
+        lorry={selectedPopupLorry}
+        onClose={handleCloseServicesPopup}
+        onSelectService={handleSelectPopupService}
+      />
 
       {/* Register / Edit Lorry Modal */}
       <AddLorryModal
