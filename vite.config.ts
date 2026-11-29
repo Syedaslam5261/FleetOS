@@ -4,7 +4,9 @@ import { fileURLToPath, URL } from 'node:url';
 
 // https://vitejs.dev/config/
 export default defineConfig({
-  base: process.env.VITE_BASE_PATH || (process.env.GITHUB_PAGES ? '/FleetOS/' : './'),
+  base:
+    process.env.VITE_BASE_PATH ||
+    (process.env.GITHUB_PAGES ? '/FleetOS/' : process.env.VERCEL ? '/' : './'),
   plugins: [react()],
   resolve: {
     alias: {
