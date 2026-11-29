@@ -4,9 +4,12 @@ import {
   createVersionedStorage,
   DEMO_OWNER_ID,
   ensureOwnerId,
+  stripLargeDataUrl,
 } from '../utils/storageAdapter';
 
 type Listener = () => void;
+
+const DEFAULT_TRUCK_IMAGE = 'images/fleetos-truck-hero.jpg';
 
 const lorryStorage = createVersionedStorage<Lorry[]>({
   key: 'fleetos_lorries_v1',
@@ -24,6 +27,12 @@ const lorryStorage = createVersionedStorage<Lorry[]>({
     if (!Array.isArray(oldData)) return null;
     return ensureOwnerId(oldData as Lorry[], DEMO_OWNER_ID);
   },
+  sanitizeBeforeSave: (items) =>
+    items.map((item) => ({
+      ...item,
+      photoUrl: item.photoUrl || DEFAULT_TRUCK_IMAGE,
+      photoPreviewDataUrl: stripLargeDataUrl(item.photoPreviewDataUrl),
+    })),
 });
 
 const computeNextSeq = (list: Lorry[]) =>
@@ -44,8 +53,27 @@ class LorryServiceClass {
   private hydrate(): void {
     const loaded = lorryStorage.load();
     if (loaded.status === 'ok' && loaded.data.length > 0) {
-      this.lorries = ensureOwnerId(loaded.data, DEMO_OWNER_ID);
+      const existingIds = new Set(loaded.data.map((l) => l.id));
+      const existingRegs = new Set(
+        loaded.data.map((l) => l.registrationNumber.trim().toUpperCase().replace(/\s+/g, ''))
+      );
+      // Gently seed new Phase 2 demo vehicles if upgrading from Phase 1 localStorage
+      const phase2DemoIds = new Set(['LR-008', 'LR-009', 'LR-010', 'LR-011']);
+      const missingPhase2Demos = INITIAL_MOCK_LORRIES.filter(
+        (seed) =>
+          phase2DemoIds.has(seed.id) &&
+          !existingIds.has(seed.id) &&
+          !existingRegs.has(seed.registrationNumber.trim().toUpperCase().replace(/\s+/g, ''))
+      );
+      const merged = [...missingPhase2Demos, ...loaded.data].map((item) => ({
+        ...item,
+        photoUrl: item.photoUrl || DEFAULT_TRUCK_IMAGE,
+      }));
+      this.lorries = ensureOwnerId(merged, DEMO_OWNER_ID);
       this.lastStorageError = null;
+      if (missingPhase2Demos.length > 0) {
+        this.persist();
+      }
     } else if (loaded.status === 'corrupted') {
       // Fall back to demo seed in memory without overwriting corrupted storage key automatically
       this.lorries = ensureOwnerId([...INITIAL_MOCK_LORRIES], DEMO_OWNER_ID);
@@ -152,6 +180,7 @@ class LorryServiceClass {
       id: `LR-${String(this.nextSeq++).padStart(3, '0')}`,
       ownerId: lorryData.ownerId || DEMO_OWNER_ID,
       registrationNumber: cleanReg,
+      photoUrl: lorryData.photoUrl || DEFAULT_TRUCK_IMAGE,
       createdAt: new Date().toISOString(),
       updatedAt: new Date().toISOString(),
     };

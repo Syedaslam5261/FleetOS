@@ -11,8 +11,9 @@ import {
   Gauge,
   AlertCircle,
   Upload,
-  CheckCircle2,
-  Trash2
+  Trash2,
+  Camera,
+  Image as ImageIcon,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 
@@ -75,10 +76,18 @@ export const AddLorryModal: React.FC<AddLorryModalProps> = ({
 
   // 4. Operational Information
   const [odometerReadingKm, setOdometerReadingKm] = useState<string>('120000');
+  const [mileageKmPerL, setMileageKmPerL] = useState<string>('4.5');
+  const [fuelTankCapacityLitres, setFuelTankCapacityLitres] = useState<string>('300');
+  const [lastKnownLocation, setLastKnownLocation] = useState<string>('');
   const [status, setStatus] = useState<LorryStatus>('Available');
   const [registrationExpiryDate, setRegistrationExpiryDate] = useState('2038-05-15');
   const [insuranceExpiryDate, setInsuranceExpiryDate] = useState('2027-04-30');
   const [notes, setNotes] = useState('');
+
+  // 5. Vehicle Photo (safe preview, never stores large base64 in localStorage)
+  const [photoUrl, setPhotoUrl] = useState<string>('images/fleetos-truck-hero.jpg');
+  const [photoPreviewDataUrl, setPhotoPreviewDataUrl] = useState<string | undefined>(undefined);
+  const [photoError, setPhotoError] = useState<string | null>(null);
 
   // UI state
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -87,6 +96,7 @@ export const AddLorryModal: React.FC<AddLorryModalProps> = ({
   const [showDiscardConfirm, setShowDiscardConfirm] = useState(false);
 
   // File input refs
+  const photoInputRef = useRef<HTMLInputElement>(null);
   const rcInputRef = useRef<HTMLInputElement>(null);
   const insuranceInputRef = useRef<HTMLInputElement>(null);
   const fitnessInputRef = useRef<HTMLInputElement>(null);
@@ -118,10 +128,17 @@ export const AddLorryModal: React.FC<AddLorryModalProps> = ({
         setPermitDoc(lorryToEdit.permitDocument);
 
         setOdometerReadingKm(lorryToEdit.odometerReadingKm.toString());
+        setMileageKmPerL(lorryToEdit.mileageKmPerL ? lorryToEdit.mileageKmPerL.toString() : '');
+        setFuelTankCapacityLitres(
+          lorryToEdit.fuelTankCapacityLitres ? lorryToEdit.fuelTankCapacityLitres.toString() : ''
+        );
+        setLastKnownLocation(lorryToEdit.lastKnownLocation || '');
         setStatus(lorryToEdit.status);
         setRegistrationExpiryDate(lorryToEdit.registrationExpiryDate || '');
         setInsuranceExpiryDate(lorryToEdit.insuranceExpiryDate || '');
         setNotes(lorryToEdit.notes || '');
+        setPhotoUrl(lorryToEdit.photoUrl || 'images/fleetos-truck-hero.jpg');
+        setPhotoPreviewDataUrl(lorryToEdit.photoPreviewDataUrl);
       } else {
         setRegistrationNumber('');
         setVehicleType('32 FT MXL');
@@ -145,11 +162,17 @@ export const AddLorryModal: React.FC<AddLorryModalProps> = ({
         setPermitDoc(undefined);
 
         setOdometerReadingKm('115000');
+        setMileageKmPerL('4.5');
+        setFuelTankCapacityLitres('300');
+        setLastKnownLocation('');
         setStatus('Available');
         setRegistrationExpiryDate('2038-05-15');
         setInsuranceExpiryDate('2027-04-30');
         setNotes('');
+        setPhotoUrl('images/fleetos-truck-hero.jpg');
+        setPhotoPreviewDataUrl(undefined);
       }
+      setPhotoError(null);
       setErrors({});
       setIsDirty(false);
       setShowDiscardConfirm(false);
@@ -166,6 +189,28 @@ export const AddLorryModal: React.FC<AddLorryModalProps> = ({
     } else {
       onClose();
     }
+  };
+
+  const handlePhotoSelect = (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    if (!file.type.startsWith('image/')) {
+      setPhotoError('Please select a valid image file (JPG, PNG, or WebP).');
+      return;
+    }
+    if (file.size > 5 * 1024 * 1024) {
+      setPhotoError('Image must be smaller than 5 MB.');
+      return;
+    }
+    setPhotoError(null);
+    const reader = new FileReader();
+    reader.onload = () => {
+      if (typeof reader.result === 'string') {
+        setPhotoPreviewDataUrl(reader.result);
+        markDirty();
+      }
+    };
+    reader.readAsDataURL(file);
   };
 
   const handleFileUpload = (
@@ -241,7 +286,15 @@ export const AddLorryModal: React.FC<AddLorryModalProps> = ({
         pucDocument: pucDoc,
         permitDocument: permitDoc,
 
+        photoUrl: photoUrl || 'images/fleetos-truck-hero.jpg',
+        photoPreviewDataUrl,
+
         odometerReadingKm: parseFloat(odometerReadingKm),
+        mileageKmPerL: mileageKmPerL ? parseFloat(mileageKmPerL) : undefined,
+        fuelTankCapacityLitres: fuelTankCapacityLitres
+          ? parseFloat(fuelTankCapacityLitres)
+          : undefined,
+        lastKnownLocation: lastKnownLocation.trim() || undefined,
         status,
         registrationExpiryDate: registrationExpiryDate || undefined,
         insuranceExpiryDate: insuranceExpiryDate || undefined,
@@ -273,11 +326,11 @@ export const AddLorryModal: React.FC<AddLorryModalProps> = ({
       <Modal
         isOpen={isOpen}
         onClose={handleRequestClose}
-        title={isEditMode ? `Edit Lorry — ${lorryToEdit?.registrationNumber}` : 'Add Lorry'}
+        title={isEditMode ? `Edit Lorry — ${lorryToEdit?.registrationNumber}` : 'Register New Lorry'}
         subtitle={
           isEditMode
             ? 'Update vehicle details, driver, compliance and operational status.'
-            : 'Enter vehicle and driver information to register a new lorry.'
+            : 'Enter vehicle, photo, fuel capacity, and driver details to register a new lorry.'
         }
         maxWidth="3xl"
       >
@@ -297,6 +350,74 @@ export const AddLorryModal: React.FC<AddLorryModalProps> = ({
               </div>
             </div>
           )}
+
+          {/* Vehicle Photo Selector */}
+          <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 shadow-xs">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-2">
+              <div className="flex items-center gap-2">
+                <Camera className="h-4 w-4 text-blue-600" />
+                <h4 className="text-xs font-bold uppercase tracking-wider text-slate-800">Vehicle Photo</h4>
+              </div>
+              <span className="text-[10px] text-slate-400 bg-slate-100 px-2 py-0.5 rounded font-medium">Optional</span>
+            </div>
+
+            <div className="flex flex-col sm:flex-row items-start sm:items-center gap-4">
+              <div className="relative h-24 w-full sm:w-40 flex-shrink-0 overflow-hidden rounded-xl border border-slate-200 bg-[#070a12]">
+                <img
+                  src={photoPreviewDataUrl || `${import.meta.env.BASE_URL}${photoUrl.replace(/^\/+/, '')}`}
+                  alt="Vehicle preview"
+                  className={clsx(
+                    'h-full w-full object-cover',
+                    !photoPreviewDataUrl && 'mix-blend-lighten'
+                  )}
+                />
+                {!photoPreviewDataUrl && (
+                  <span className="absolute bottom-1.5 left-1.5 rounded bg-black/70 px-1.5 py-0.5 text-[9px] font-semibold text-slate-200">
+                    Demo Preview
+                  </span>
+                )}
+              </div>
+
+              <div className="flex-1 space-y-2">
+                <input
+                  ref={photoInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handlePhotoSelect}
+                  className="hidden"
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => photoInputRef.current?.click()}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+                  >
+                    <ImageIcon className="h-3.5 w-3.5 text-blue-600" />
+                    {photoPreviewDataUrl ? 'Change Photo' : 'Select Vehicle Photo'}
+                  </button>
+                  {photoPreviewDataUrl && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setPhotoPreviewDataUrl(undefined);
+                        markDirty();
+                      }}
+                      className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1.5 text-xs font-semibold text-rose-700 hover:bg-rose-100"
+                    >
+                      <Trash2 className="h-3 w-3" />
+                      Remove
+                    </button>
+                  )}
+                </div>
+                <p className="text-[11px] text-slate-500">
+                  Preview is shown immediately in this session. Large photos are not stored in browser localStorage; the default truck image is used after reload until cloud image storage is connected.
+                </p>
+                {photoError && (
+                  <p className="text-[11px] font-semibold text-rose-600">{photoError}</p>
+                )}
+              </div>
+            </div>
+          </div>
 
           {/* Section 1: Vehicle Information */}
           <div className="rounded-xl border border-slate-200 bg-white p-4 space-y-3 shadow-xs">
@@ -531,9 +652,46 @@ export const AddLorryModal: React.FC<AddLorryModalProps> = ({
                   className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-semibold text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
                 >
                   {LORRY_STATUSES.map((s) => (
-                    <option key={s} value={s}>{s}</option>
+                    <option key={s} value={s}>{s === 'On Trip' ? 'On Journey' : s}</option>
                   ))}
                 </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Mileage (km/L)</label>
+                <input
+                  type="number"
+                  step="0.1"
+                  min="0"
+                  placeholder="e.g. 4.5"
+                  value={mileageKmPerL}
+                  onChange={(e) => { setMileageKmPerL(e.target.value); markDirty(); }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Fuel Tank Capacity (L)</label>
+                <input
+                  type="number"
+                  step="5"
+                  min="0"
+                  placeholder="e.g. 300"
+                  value={fuelTankCapacityLitres}
+                  onChange={(e) => { setFuelTankCapacityLitres(e.target.value); markDirty(); }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs font-mono text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Last Known Location</label>
+                <input
+                  type="text"
+                  placeholder="e.g. Hyderabad Hub, Telangana"
+                  value={lastKnownLocation}
+                  onChange={(e) => { setLastKnownLocation(e.target.value); markDirty(); }}
+                  className="w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-xs text-slate-800 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500"
+                />
               </div>
 
               <div>
@@ -575,7 +733,7 @@ export const AddLorryModal: React.FC<AddLorryModalProps> = ({
               Cancel
             </Button>
             <Button type="submit" variant="primary" size="md" isLoading={isSubmitting}>
-              {isEditMode ? 'Save Lorry' : 'Save Lorry'}
+              {isEditMode ? 'Save Changes' : 'Register Lorry'}
             </Button>
           </div>
         </form>

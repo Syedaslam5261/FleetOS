@@ -49,8 +49,17 @@ export interface Lorry {
   pucDocument?: LorryDocument;
   permitDocument?: LorryDocument;
 
+  // Vehicle Media (ready for future cloud object storage)
+  /** Relative asset path or future remote object storage URL */
+  photoUrl?: string;
+  /** Session-only local preview data URL; stripped from localStorage when large */
+  photoPreviewDataUrl?: string;
+
   // Operational Information
   odometerReadingKm: number;
+  mileageKmPerL?: number;
+  fuelTankCapacityLitres?: number;
+  lastKnownLocation?: string;
   status: LorryStatus;
   registrationExpiryDate?: string;
   insuranceExpiryDate?: string;
