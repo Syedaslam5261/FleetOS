@@ -164,7 +164,7 @@ export const InvoiceDetailModal: React.FC<InvoiceDetailModalProps> = ({
                 </button>
               </div>
 
-              <div className="rounded-2xl bg-white p-6 text-slate-900 shadow-lg print:p-0 print:shadow-none">
+              <div className="print-invoice-sheet rounded-2xl bg-white p-6 text-slate-900 shadow-lg print:p-0 print:shadow-none">
                 {/* Document Header */}
                 <div className="flex flex-wrap items-start justify-between gap-4 border-b border-slate-200 pb-4">
                   <div>

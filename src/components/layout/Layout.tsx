@@ -13,16 +13,16 @@ export const Layout: React.FC = () => {
   // FleetOS Home & Trip Management own their own dark mobile-first header & viewport
   if (isDarkStandalone) {
     return (
-      <div className="min-h-screen w-full bg-[#05070b] font-sans text-white">
+      <div className="min-h-screen w-full bg-[#05070B] font-sans text-[#F8FAFC] overflow-x-hidden">
         <Outlet />
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen w-full bg-slate-50 font-sans">
+    <div className="min-h-screen w-full bg-[#05070B] font-sans text-[#F8FAFC] overflow-x-hidden">
       <Header />
-      <main className="w-full px-4 py-6 sm:px-6 lg:px-8">
+      <main className="fleetos-dark-surface mx-auto w-full max-w-6xl px-4 py-6 sm:px-6 lg:px-8">
         <Outlet />
       </main>
     </div>

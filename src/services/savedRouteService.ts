@@ -19,6 +19,7 @@ export interface SavedPlannedRoute {
   legs: SavedRouteLeg[];
   routeOptionLabel: string;
   createdAt: string; // ISO UTC
+  pinned?: boolean;
 }
 
 type Listener = () => void;
@@ -107,6 +108,16 @@ class SavedRouteServiceClass {
     this.persistToStorage();
     this.notify();
     return record;
+  }
+
+  togglePin(id: string): boolean {
+    const target = this.routes.find((r) => r.id === id);
+    if (!target) return false;
+    const nextPinned = !Boolean(target.pinned);
+    target.pinned = nextPinned;
+    this.persistToStorage();
+    this.notify();
+    return nextPinned;
   }
 
   deleteRoute(id: string): void {

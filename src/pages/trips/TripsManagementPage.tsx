@@ -16,6 +16,7 @@ import {
   Play,
   Plus,
   Search,
+  Send,
   TrendingDown,
   TrendingUp,
   Truck,
@@ -39,6 +40,10 @@ import { buildTripFinancialStatement } from '../../utils/tripProfitLoss';
 import { formatDuration } from '../../services/routingService';
 import { FleetOSLogo } from '../../components/common/FleetOSBrand';
 import { formatINR } from '../../utils/formatters';
+import { SendToDriverModal } from '../../components/drivers/SendToDriverModal';
+import { DriverAssignmentService } from '../../services/driverAssignmentService';
+import { LorryDriver } from '../../services/driverService';
+import { DEMO_OWNER_ID } from '../../utils/storageAdapter';
 
 const STATUS_BADGE: Record<TripLifecycleStatus, string> = {
   Scheduled: 'border-blue-400/30 bg-blue-500/15 text-blue-300',
@@ -63,6 +68,10 @@ export const TripsManagementPage: React.FC = () => {
   const [editingTrip, setEditingTrip] = useState<FleetTripRecord | null>(null);
   const [selectedTripId, setSelectedTripId] = useState<string | null>(null);
   const [tripToArchive, setTripToArchive] = useState<FleetTripRecord | null>(null);
+  const [pendingSendTrip, setPendingSendTrip] = useState<{
+    trip: FleetTripRecord;
+    lorry: Lorry;
+  } | null>(null);
   const [toast, setToast] = useState<string | null>(null);
 
   // Form fields
@@ -239,8 +248,9 @@ export const TripsManagementPage: React.FC = () => {
     }
 
     try {
+      let savedTrip: FleetTripRecord;
       if (editingTrip) {
-        TripService.updateTrip(editingTrip.id, {
+        savedTrip = TripService.updateTrip(editingTrip.id, {
           driverName: formDriverName,
           driverMobile: formDriverMobile,
           startLocation: formPickup,
@@ -257,7 +267,7 @@ export const TripsManagementPage: React.FC = () => {
         });
         showToast(`Trip ${editingTrip.id} updated.`);
       } else {
-        const created = TripService.createTrip({
+        savedTrip = TripService.createTrip({
           lorryId: formLorryId,
           driverName: formDriverName,
           driverMobile: formDriverMobile,
@@ -273,13 +283,61 @@ export const TripsManagementPage: React.FC = () => {
           estimatedDurationSeconds: formDurationSec,
           notes: formNotes,
         });
-        showToast(`Trip ${created.id} created (Scheduled).`);
+        showToast(`Trip ${savedTrip.id} created (Scheduled).`);
       }
       setShowFormModal(false);
       setEditingTrip(null);
+      return savedTrip;
     } catch (err) {
       setFormError(err instanceof Error ? err.message : 'Unable to save trip.');
+      return null;
     }
+  };
+
+  const handleSaveAndSendTrip = () => {
+    setFormError(null);
+    const lorry = lorryMap.get(editingTrip ? editingTrip.lorryId : formLorryId);
+    if (!lorry) {
+      setFormError('Please select a valid lorry before sending to a driver.');
+      return;
+    }
+    const syntheticEvent = { preventDefault: () => {} } as React.FormEvent;
+    const savedTrip = handleSaveTrip(syntheticEvent);
+    if (savedTrip) {
+      setPendingSendTrip({ trip: savedTrip, lorry });
+    }
+  };
+
+  const handleConfirmSendTripToDriver = (driver: LorryDriver) => {
+    if (!pendingSendTrip) return;
+    const { trip, lorry } = pendingSendTrip;
+    const { assignment, duplicatePrevented } = DriverAssignmentService.createAssignment({
+      ownerId: lorry.ownerId || DEMO_OWNER_ID,
+      driverId: driver.id,
+      lorryId: lorry.id,
+      lorryRegistration: lorry.registrationNumber,
+      assignmentType: 'TRIP_DESIGN',
+      tripDesignId: trip.id,
+      tripId: trip.id,
+      snapshot: {
+        title: `${trip.startLocation} → ${trip.destination}`,
+        pickup: trip.startLocation,
+        intermediateStops: trip.intermediateStops ?? [],
+        destination: trip.destination,
+        distanceKm: trip.distanceKm,
+        durationSeconds: trip.estimatedDurationSeconds,
+        customerName: trip.customerName,
+        goodsType: trip.goodsType,
+        startDate: trip.startDate,
+        completionDate: trip.completionDate,
+        notes: trip.notes,
+      },
+    });
+    showToast(
+      duplicatePrevented
+        ? `Trip ${trip.id} is already assigned to ${driver.name} (${assignment.assignmentId}).`
+        : `Trip ${trip.id} assigned to ${driver.name} (${assignment.assignmentId}).`
+    );
   };
 
   const handleTransitionStatus = (tripId: string, nextStatus: TripLifecycleStatus) => {
@@ -837,7 +895,7 @@ export const TripsManagementPage: React.FC = () => {
               </div>
             </div>
 
-            <div className="flex justify-end gap-2 border-t border-white/10 bg-[#141b2c] px-5 py-3.5">
+            <div className="flex flex-wrap justify-end gap-2 border-t border-white/10 bg-[#141b2c] px-5 py-3.5">
               <button
                 type="button"
                 onClick={() => setShowFormModal(false)}
@@ -847,9 +905,17 @@ export const TripsManagementPage: React.FC = () => {
               </button>
               <button
                 type="submit"
-                className="min-h-[42px] rounded-xl bg-[#f5c431] px-5 py-2 text-xs font-extrabold text-[#0b101d] hover:bg-[#ffd24d]"
+                className="min-h-[42px] rounded-xl border border-white/15 bg-[#17181C] px-4 py-2 text-xs font-semibold text-white hover:border-[#FACC15]"
               >
-                {editingTrip ? 'Save Changes' : 'Create Trip'}
+                {editingTrip ? 'Save Only' : 'Save Only'}
+              </button>
+              <button
+                type="button"
+                onClick={handleSaveAndSendTrip}
+                className="inline-flex min-h-[42px] items-center gap-1.5 rounded-xl bg-[#f5c431] px-5 py-2 text-xs font-extrabold text-[#0b101d] hover:bg-[#ffd24d]"
+              >
+                <Send className="h-3.5 w-3.5" />
+                Save &amp; Send to Driver
               </button>
             </div>
           </form>
@@ -1062,6 +1128,30 @@ export const TripsManagementPage: React.FC = () => {
             </div>
           </div>
         </div>
+      )}
+
+      {/* Save & Send Trip Design to Driver Modal */}
+      {pendingSendTrip && (
+        <SendToDriverModal
+          isOpen={true}
+          onClose={() => setPendingSendTrip(null)}
+          lorry={pendingSendTrip.lorry}
+          assignmentType="TRIP_DESIGN"
+          summary={{
+            title: `${pendingSendTrip.trip.startLocation} → ${pendingSendTrip.trip.destination}`,
+            pickup: pendingSendTrip.trip.startLocation,
+            intermediateStops: pendingSendTrip.trip.intermediateStops ?? [],
+            destination: pendingSendTrip.trip.destination,
+            distanceKm: pendingSendTrip.trip.distanceKm,
+            durationSeconds: pendingSendTrip.trip.estimatedDurationSeconds,
+            customerName: pendingSendTrip.trip.customerName,
+            goodsType: pendingSendTrip.trip.goodsType,
+            startDate: pendingSendTrip.trip.startDate,
+            completionDate: pendingSendTrip.trip.completionDate,
+            notes: pendingSendTrip.trip.notes,
+          }}
+          onConfirmSend={handleConfirmSendTripToDriver}
+        />
       )}
     </div>
   );

@@ -13,8 +13,10 @@ import {
   Route,
   TrendingUp,
   User,
+  Users,
   Wrench,
   X,
+  Zap,
 } from 'lucide-react';
 import { clsx } from 'clsx';
 import { Lorry } from '../../types/lorry';
@@ -33,7 +35,7 @@ export interface PopupServiceTile {
 }
 
 export interface PopupServiceGroup {
-  id: 'maps' | 'diesel' | 'invoices' | 'maintenance';
+  id: 'maps' | 'diesel' | 'invoices' | 'maintenance' | 'drivers';
   title: string;
   headerIcon: React.ComponentType<{ className?: string; strokeWidth?: number }>;
   accentBadgeClass: string;
@@ -41,7 +43,7 @@ export interface PopupServiceGroup {
 }
 
 /**
- * Exact approved 4 groups and 12 service tiles for FleetOS Phase 3 All Services Popup.
+ * Exact approved 4 groups and 12 service tiles for FleetOS All Services Popup.
  * Maintenance intentionally remains ONE tile; all maintenance sub-operations live inside
  * the existing MaintenanceDashboardSection screen.
  */
@@ -50,7 +52,7 @@ export const ALL_SERVICES_GROUPS: PopupServiceGroup[] = [
     id: 'maps',
     title: 'Maps & Trip',
     headerIcon: SECTION_ICON_SYSTEM.maps.icon,
-    accentBadgeClass: SECTION_ICON_SYSTEM.maps.badgeDark,
+    accentBadgeClass: 'bg-[#1E3A5F] text-[#93C5FD]',
     items: [
       {
         id: 'maps-route-calculator',
@@ -58,7 +60,7 @@ export const ALL_SERVICES_GROUPS: PopupServiceGroup[] = [
         subtitle: 'Plan road distance & stops',
         icon: Route,
         targetPath: '/maps/route-planner',
-        iconColorClass: 'text-blue-400',
+        iconColorClass: 'text-[#FACC15]',
       },
       {
         id: 'live-tracking',
@@ -66,7 +68,7 @@ export const ALL_SERVICES_GROUPS: PopupServiceGroup[] = [
         subtitle: 'Location, speed & ETA',
         icon: Radio,
         targetPath: '/maps/live',
-        iconColorClass: 'text-sky-400',
+        iconColorClass: 'text-[#FACC15]',
       },
       {
         id: 'saved-routes',
@@ -74,7 +76,7 @@ export const ALL_SERVICES_GROUPS: PopupServiceGroup[] = [
         subtitle: 'Reuse saved trip paths',
         icon: Bookmark,
         targetPath: '/maps/saved-routes',
-        iconColorClass: 'text-blue-300',
+        iconColorClass: 'text-[#FACC15]',
       },
     ],
   },
@@ -82,7 +84,7 @@ export const ALL_SERVICES_GROUPS: PopupServiceGroup[] = [
     id: 'diesel',
     title: 'Fuel / Diesel',
     headerIcon: SECTION_ICON_SYSTEM.diesel.icon,
-    accentBadgeClass: SECTION_ICON_SYSTEM.diesel.badgeDark,
+    accentBadgeClass: 'bg-[#FACC15]/15 text-[#FACC15]',
     items: [
       {
         id: 'diesel-calculator',
@@ -90,7 +92,7 @@ export const ALL_SERVICES_GROUPS: PopupServiceGroup[] = [
         subtitle: 'Estimate fuel & trip cost',
         icon: Calculator,
         targetPath: '/diesel/calculator',
-        iconColorClass: 'text-[#f5c431]',
+        iconColorClass: 'text-[#FACC15]',
       },
       {
         id: 'add-fuel',
@@ -98,7 +100,7 @@ export const ALL_SERVICES_GROUPS: PopupServiceGroup[] = [
         subtitle: 'Scan or log diesel receipt',
         icon: Fuel,
         targetPath: '/diesel/scanner',
-        iconColorClass: 'text-amber-400',
+        iconColorClass: 'text-[#FACC15]',
       },
       {
         id: 'fuel-history',
@@ -106,7 +108,7 @@ export const ALL_SERVICES_GROUPS: PopupServiceGroup[] = [
         subtitle: 'Past diesel purchases',
         icon: History,
         targetPath: '/diesel/receipts',
-        iconColorClass: 'text-yellow-300',
+        iconColorClass: 'text-[#FACC15]',
       },
       {
         id: 'fuel-reports',
@@ -114,7 +116,7 @@ export const ALL_SERVICES_GROUPS: PopupServiceGroup[] = [
         subtitle: 'Litres, spend & averages',
         icon: BarChart3,
         targetPath: '/diesel/reports',
-        iconColorClass: 'text-amber-300',
+        iconColorClass: 'text-[#FACC15]',
       },
       {
         id: 'saved-fuel',
@@ -122,7 +124,7 @@ export const ALL_SERVICES_GROUPS: PopupServiceGroup[] = [
         subtitle: 'Saved trip fuel estimates',
         icon: BookmarkCheck,
         targetPath: '/diesel/calculator',
-        iconColorClass: 'text-[#f5c431]',
+        iconColorClass: 'text-[#FACC15]',
       },
     ],
   },
@@ -130,7 +132,7 @@ export const ALL_SERVICES_GROUPS: PopupServiceGroup[] = [
     id: 'invoices',
     title: 'Invoices',
     headerIcon: SECTION_ICON_SYSTEM.invoices.icon,
-    accentBadgeClass: SECTION_ICON_SYSTEM.invoices.badgeDark,
+    accentBadgeClass: 'bg-[#14532D] text-[#86EFAC]',
     items: [
       {
         id: 'create-invoice',
@@ -138,7 +140,7 @@ export const ALL_SERVICES_GROUPS: PopupServiceGroup[] = [
         subtitle: 'Bill freight & trips',
         icon: FilePlus2,
         targetPath: '/invoices',
-        iconColorClass: 'text-emerald-400',
+        iconColorClass: 'text-[#FACC15]',
       },
       {
         id: 'invoice-history',
@@ -146,7 +148,7 @@ export const ALL_SERVICES_GROUPS: PopupServiceGroup[] = [
         subtitle: 'View raised bills & status',
         icon: FileSpreadsheet,
         targetPath: '/invoices',
-        iconColorClass: 'text-emerald-300',
+        iconColorClass: 'text-[#FACC15]',
       },
       {
         id: 'invoice-reports',
@@ -154,7 +156,7 @@ export const ALL_SERVICES_GROUPS: PopupServiceGroup[] = [
         subtitle: 'Revenue & P&L reports',
         icon: TrendingUp,
         targetPath: '/expenses/reports',
-        iconColorClass: 'text-teal-300',
+        iconColorClass: 'text-[#FACC15]',
       },
     ],
   },
@@ -162,7 +164,7 @@ export const ALL_SERVICES_GROUPS: PopupServiceGroup[] = [
     id: 'maintenance',
     title: 'Maintenance',
     headerIcon: SECTION_ICON_SYSTEM.maintenance.icon,
-    accentBadgeClass: SECTION_ICON_SYSTEM.maintenance.badgeDark,
+    accentBadgeClass: 'bg-[#78350F] text-[#FDE68A]',
     items: [
       {
         id: 'maintenance',
@@ -170,7 +172,23 @@ export const ALL_SERVICES_GROUPS: PopupServiceGroup[] = [
         subtitle: 'Service, repairs, parts, reminders & cost history',
         icon: Wrench,
         targetPath: '/maintenance',
-        iconColorClass: 'text-purple-300',
+        iconColorClass: 'text-[#FACC15]',
+      },
+    ],
+  },
+  {
+    id: 'drivers',
+    title: 'Drivers',
+    headerIcon: Users,
+    accentBadgeClass: 'bg-[#FACC15]/15 text-[#FACC15]',
+    items: [
+      {
+        id: 'drivers',
+        label: 'Drivers',
+        subtitle: 'Manage assigned drivers, availability & assigned work',
+        icon: Users,
+        targetPath: '/driver',
+        iconColorClass: 'text-[#FACC15]',
       },
     ],
   },
@@ -250,84 +268,94 @@ export const AllServicesPopup: React.FC<AllServicesPopupProps> = ({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end justify-center sm:items-center sm:p-6"
+      className="fixed inset-0 z-50 flex items-end justify-center p-0 md:items-center md:p-6 fleetos-home-font"
       role="dialog"
       aria-modal="true"
-      aria-label={`All Services for ${lorry.registrationNumber}`}
+      aria-labelledby="all-services-popup-title"
     >
-      {/* Darkened Backdrop — Home Screen stays mounted behind */}
+      {/* Dimmed Backdrop — Home Page stays mounted behind */}
       <div
         onClick={onClose}
-        className="fixed inset-0 bg-black/80 backdrop-blur-sm transition-opacity"
+        className="fixed inset-0 bg-[#060709]/85 backdrop-blur-sm transition-opacity"
       />
 
-      {/* Mobile Near-Full-Height Bottom Sheet / Desktop Centered Modal */}
-      <div className="relative z-10 flex h-[92dvh] max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[28px] border border-white/10 bg-[#0d111b] text-white shadow-[0_24px_80px_rgba(0,0,0,0.75)] sm:h-auto sm:max-h-[88vh] sm:max-w-3xl sm:rounded-[28px]">
-        {/* Mobile Grab Handle */}
-        <div className="flex flex-shrink-0 justify-center pt-2.5 pb-1 sm:hidden">
-          <span className="h-1 w-10 rounded-full bg-white/15" />
+      {/* Responsive Popup Container: Mobile Bottom Sheet / Desktop Centered Overlay */}
+      <section className="relative z-10 flex h-[92dvh] max-h-[92dvh] w-full flex-col overflow-hidden rounded-t-[24px] border-t border-[#272A30] bg-[#060709] text-[#F4F4F5] shadow-[0_24px_80px_rgba(0,0,0,0.85)] md:h-auto md:max-h-[90vh] md:max-w-5xl md:rounded-[20px] md:border">
+        {/* Mobile Sheet Grab Handle */}
+        <div className="flex flex-shrink-0 justify-center bg-[#121316] pt-2.5 pb-1 md:hidden">
+          <span className="h-1 w-10 rounded-full bg-[#272A30]" aria-hidden="true" />
         </div>
 
-        {/* Sticky Selected Lorry Header */}
-        <div className="flex-shrink-0 border-b border-white/10 bg-gradient-to-b from-[#141b2c] to-[#0e1320] px-4 py-4 sm:px-6 sm:py-5">
-          <div className="flex items-start justify-between gap-3">
-            <div className="flex items-center gap-3.5 min-w-0">
-              {/* Vehicle Photo Thumbnail */}
-              <div className="relative h-14 w-20 flex-shrink-0 overflow-hidden rounded-xl border border-white/10 bg-[#060911] sm:h-16 sm:w-24">
-                <img
-                  src={imageSrc}
-                  alt={`${lorry.registrationNumber} — ${lorry.model}`}
-                  className={clsx(
-                    'h-full w-full object-cover',
-                    isDefaultDemo && 'mix-blend-lighten'
-                  )}
-                />
-              </div>
-
-              {/* Selected Lorry Metadata */}
-              <div className="min-w-0 space-y-1">
-                <div className="flex flex-wrap items-center gap-2">
-                  <h2 className="font-mono text-base font-extrabold tracking-wide text-white sm:text-lg truncate">
-                    {lorry.registrationNumber}
-                  </h2>
-                  <span
-                    className={clsx(
-                      'inline-flex items-center gap-1.5 rounded-full border px-2.5 py-0.5 text-[11px] font-semibold',
-                      statusMeta.pillClass
-                    )}
-                  >
-                    <span className={clsx('h-1.5 w-1.5 rounded-full', statusMeta.dotClass)} />
-                    {statusMeta.label}
-                  </span>
-                </div>
-
-                <p className="truncate text-xs font-medium text-slate-300">
-                  {lorry.model}
-                  {lorry.vehicleType ? ` · ${lorry.vehicleType}` : ''}
-                </p>
-
-                <div className="flex items-center gap-1.5 text-xs text-slate-400">
-                  <User className="h-3.5 w-3.5 flex-shrink-0 text-[#f5c431]" />
-                  <span className="truncate">
-                    {lorry.driverName || 'Unassigned Driver'}
-                  </span>
-                </div>
-              </div>
+        {/* Popup Header with Selected Lorry Context */}
+        <header className="flex flex-shrink-0 items-start justify-between gap-4 border-b border-[#272A30] bg-[#121316] px-4 py-4 md:px-7 md:py-5">
+          <div className="flex min-w-0 items-center gap-3.5 md:gap-4">
+            {/* Vehicle Thumbnail */}
+            <div className="relative h-14 w-20 flex-shrink-0 overflow-hidden rounded-xl border border-[#272A30] bg-[#060709] md:h-16 md:w-24">
+              <img
+                src={imageSrc}
+                alt={`${lorry.model} (${lorry.registrationNumber})`}
+                className={clsx(
+                  'h-full w-full object-cover',
+                  isDefaultDemo && 'opacity-95'
+                )}
+              />
             </div>
 
-            {/* Accessible Close Button */}
-            <button
-              type="button"
-              onClick={onClose}
-              aria-label="Close All Services"
-              className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl border border-white/10 bg-white/5 text-slate-300 transition-colors hover:border-white/25 hover:bg-white/10 hover:text-white focus:outline-none focus:ring-2 focus:ring-[#f5c431]/60"
-            >
-              <X className="h-5 w-5" />
-            </button>
-          </div>
-        </div>
+            {/* Title & Selected Lorry Details */}
+            <div className="flex min-w-0 flex-col gap-1">
+              <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1">
+                <h2
+                  id="all-services-popup-title"
+                  className="text-lg font-bold tracking-[-0.25px] text-[#F4F4F5] md:text-[22px] md:leading-7"
+                >
+                  All Services
+                </h2>
+                <span className="font-mono text-[15px] font-bold tracking-[0.4px] text-[#FACC15] tabular-nums">
+                  {lorry.registrationNumber}
+                </span>
+                <span
+                  role="status"
+                  className={clsx(
+                    'inline-flex shrink-0 items-center gap-1.5 rounded-full px-2.5 py-0.5 text-xs font-semibold',
+                    statusMeta.pillClass
+                  )}
+                >
+                  <span
+                    className={clsx('h-1.5 w-1.5 rounded-full', statusMeta.dotClass)}
+                    aria-hidden="true"
+                  />
+                  {statusMeta.label}
+                </span>
+              </div>
 
-        {/* Scrollable Service Groups */}
+              <div className="flex flex-wrap items-center gap-x-4 gap-y-0.5 text-[13px]">
+                <span className="truncate text-[#A1A1AA]">
+                  {lorry.model}
+                  {lorry.vehicleType &&
+                  !lorry.model.toLowerCase().includes(lorry.vehicleType.toLowerCase())
+                    ? ` · ${lorry.vehicleType}`
+                    : ''}
+                </span>
+                <span className="inline-flex items-center gap-1.5 truncate text-[#F4F4F5]">
+                  <User className="h-3.5 w-3.5 shrink-0 text-[#FACC15]" />
+                  <span>Driver: {lorry.driverName || 'Unassigned Driver'}</span>
+                </span>
+              </div>
+            </div>
+          </div>
+
+          {/* Close Button */}
+          <button
+            type="button"
+            onClick={onClose}
+            aria-label="Close All Services and return to Home Page"
+            className="inline-flex h-9 w-9 shrink-0 items-center justify-center rounded-full border border-[#272A30] bg-[#17181C] text-[#A1A1AA] transition-colors hover:border-[#FACC15] hover:text-[#F4F4F5] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
+          >
+            <X className="h-4 w-4" />
+          </button>
+        </header>
+
+        {/* Scrollable 4-Category / 12-Service Grid */}
         <div
           ref={scrollRef}
           onScroll={(e) =>
@@ -337,7 +365,7 @@ export const AllServicesPopup: React.FC<AllServicesPopupProps> = ({
               e.currentTarget.scrollTop
             )
           }
-          className="flex-1 overflow-y-auto px-4 py-5 space-y-6 sm:px-6"
+          className="flex-1 overflow-y-auto bg-[#060709] px-4 py-5 space-y-6 md:px-7 md:py-6"
         >
           {ALL_SERVICES_GROUPS.map((group) => {
             const GroupIcon = group.headerIcon;
@@ -345,7 +373,7 @@ export const AllServicesPopup: React.FC<AllServicesPopupProps> = ({
 
             return (
               <section key={group.id} aria-label={group.title} className="space-y-3">
-                {/* Group Header */}
+                {/* Category Header */}
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2.5">
                     <span
@@ -356,22 +384,23 @@ export const AllServicesPopup: React.FC<AllServicesPopupProps> = ({
                     >
                       <GroupIcon className="h-4 w-4" strokeWidth={2} />
                     </span>
-                    <h3 className="text-xs font-extrabold uppercase tracking-wider text-slate-200">
+                    <h3 className="text-xs font-bold uppercase tracking-[0.08em] text-[#F4F4F5]">
                       {group.title}
                     </h3>
                   </div>
-                  <span className="text-[11px] font-medium text-slate-500">
-                    {group.items.length} {group.items.length === 1 ? 'service' : 'services'}
+                  <span className="text-xs font-medium text-[#A1A1AA] tabular-nums">
+                    {group.items.length}{' '}
+                    {group.items.length === 1 ? 'service' : 'services'}
                   </span>
                 </div>
 
-                {/* Service Tiles Grid */}
+                {/* Service Tiles */}
                 <div
                   className={clsx(
-                    'grid gap-2.5 sm:gap-3',
+                    'grid gap-3 md:gap-4 items-stretch',
                     isSingleTile
                       ? 'grid-cols-1'
-                      : 'grid-cols-2 sm:grid-cols-3'
+                      : 'grid-cols-1 sm:grid-cols-2 lg:grid-cols-3'
                   )}
                 >
                   {group.items.map((tile) => {
@@ -381,51 +410,26 @@ export const AllServicesPopup: React.FC<AllServicesPopupProps> = ({
                         key={tile.id}
                         type="button"
                         onClick={() => handleTileClick(tile)}
-                        className={clsx(
-                          'group flex rounded-2xl border border-white/10 bg-gradient-to-b from-[#161d2e] to-[#111624] text-left transition-all hover:border-[#f5c431]/40 hover:from-[#1b2338] hover:to-[#141a2b] active:scale-[0.99] focus:outline-none focus:ring-2 focus:ring-blue-500/60',
-                          isSingleTile
-                            ? 'min-h-[76px] flex-row items-center justify-between gap-3 px-4 py-3.5'
-                            : 'min-h-[108px] flex-col justify-between gap-2.5 p-3.5'
-                        )}
+                        className="group flex h-full items-center justify-between gap-3.5 rounded-[14px] border border-[#272A30] bg-[#121316] p-4 text-left transition-all duration-150 hover:border-[#FACC15] hover:bg-[#17181C] active:scale-[0.99] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
                       >
-                        <div
-                          className={clsx(
-                            'flex items-center gap-3',
-                            isSingleTile ? 'min-w-0' : 'w-full justify-between'
-                          )}
-                        >
-                          <span className="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-xl border border-white/10 bg-[#0b101b]">
+                        <div className="flex min-w-0 items-center gap-3.5">
+                          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[#272A30] bg-[#17181C] transition-colors group-hover:border-[#FACC15]/40 group-hover:bg-[#FACC15]/10">
                             <TileIcon
                               className={clsx('h-5 w-5', tile.iconColorClass)}
                               strokeWidth={1.9}
                             />
                           </span>
-                          {isSingleTile ? (
-                            <div className="min-w-0">
-                              <p className="text-sm font-bold text-white truncate">
-                                {tile.label}
-                              </p>
-                              <p className="mt-0.5 text-xs text-slate-400 truncate">
-                                {tile.subtitle}
-                              </p>
-                            </div>
-                          ) : (
-                            <ChevronRight className="h-4 w-4 text-slate-500 transition-transform group-hover:translate-x-0.5 group-hover:text-[#f5c431]" />
-                          )}
-                        </div>
-
-                        {isSingleTile ? (
-                          <ChevronRight className="h-5 w-5 flex-shrink-0 text-slate-400 transition-transform group-hover:translate-x-0.5 group-hover:text-[#f5c431]" />
-                        ) : (
                           <div className="min-w-0">
-                            <p className="text-xs font-bold leading-snug text-white">
+                            <p className="text-[15px] font-semibold leading-snug text-[#F4F4F5] truncate">
                               {tile.label}
                             </p>
-                            <p className="mt-0.5 text-[11px] leading-snug text-slate-400 line-clamp-2">
+                            <p className="mt-0.5 text-[13px] leading-snug text-[#A1A1AA] line-clamp-2">
                               {tile.subtitle}
                             </p>
                           </div>
-                        )}
+                        </div>
+
+                        <ChevronRight className="h-4 w-4 shrink-0 text-[#A1A1AA] transition-all group-hover:translate-x-0.5 group-hover:text-[#FACC15]" />
                       </button>
                     );
                   })}
@@ -434,7 +438,28 @@ export const AllServicesPopup: React.FC<AllServicesPopupProps> = ({
             );
           })}
         </div>
-      </div>
+
+        {/* Contextual Footer */}
+        <footer className="flex flex-shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[#272A30] bg-[#121316] px-4 py-3.5 md:px-7 md:py-4">
+          <div className="flex items-center gap-2 text-[13px] text-[#A1A1AA]">
+            <Zap className="h-4 w-4 shrink-0 text-[#FACC15]" />
+            <span>
+              Select any service to open for{' '}
+              <span className="font-mono font-semibold text-[#F4F4F5]">
+                {lorry.registrationNumber}
+              </span>
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={onClose}
+            className="rounded-full border border-[#272A30] bg-[#17181C] px-4 py-1.5 text-sm font-semibold text-[#F4F4F5] transition-colors hover:border-[#FACC15] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#FACC15]"
+          >
+            Back to Fleet
+          </button>
+        </footer>
+      </section>
     </div>
   );
 };
