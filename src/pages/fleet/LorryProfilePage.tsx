@@ -2,7 +2,6 @@ import React, { useMemo } from 'react';
 import { useLocation, useNavigate, useParams } from 'react-router-dom';
 import {
   ArrowLeft,
-  BarChart3,
   Bookmark,
   Calculator,
   ChevronRight,
@@ -37,12 +36,11 @@ import { buildTripFinancialStatement } from '../../utils/tripProfitLoss';
 import { FuelCalculatorSection } from '../../components/diesel/FuelCalculatorSection';
 import { FuelReceiptsSection } from '../../components/diesel/FuelReceiptsSection';
 import { FuelReceiptScannerSection } from '../../components/diesel/FuelReceiptScannerSection';
-import { PurchasedDieselReportsSection } from '../../components/diesel/PurchasedDieselReportsSection';
-import { SavedFuelSection } from '../../components/diesel/SavedFuelSection';
 import {
   MaintenanceDashboardSection,
   MaintenanceSubKey,
 } from '../../components/maintenance/MaintenanceDashboardSection';
+import { TripExpenseProfitHistorySection } from '../../components/maintenance/TripExpenseProfitHistorySection';
 import { ProblemsRepairsSection } from '../../components/maintenance/ProblemsRepairsSection';
 import { ServicePartsSection } from '../../components/maintenance/ServicePartsSection';
 import { MaintenanceRemindersSection } from '../../components/maintenance/MaintenanceRemindersSection';
@@ -70,12 +68,12 @@ const PROFILE_SECTIONS = [
 
 const DIESEL_SUBSECTIONS = [
   { key: 'calculator', label: 'Diesel Calculator', icon: Calculator },
-  { key: 'scanner', label: 'Receipt Scanner', icon: ScanLine },
-  { key: 'reports', label: 'Diesel Reports', icon: BarChart3 },
-  { key: 'receipts', label: 'Diesel History', icon: FileSpreadsheet },
+  { key: 'scanner', label: 'Fuel Receipt Scanner', icon: ScanLine },
+  { key: 'receipts', label: 'Fuel History', icon: FileSpreadsheet },
 ] as const;
 
 const MAINTENANCE_SUBSECTIONS: { key: MaintenanceSubKey | 'documents'; label: string }[] = [
+  { key: 'history', label: 'Trip Expense & Profit History' },
   { key: 'problems', label: 'Problems & Repairs' },
   { key: 'service', label: 'Service & Parts' },
   { key: 'reminders', label: 'Maintenance Reminders' },
@@ -355,7 +353,7 @@ export const LorryProfilePage: React.FC = () => {
                     Scan Fuel Receipt
                   </Button>
                 </div>
-                <div className="grid grid-cols-2 gap-3 sm:gap-4">
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 sm:gap-4">
                   {DIESEL_SUBSECTIONS.map(({ key, label, icon }) => (
                     <MenuCard
                       key={key}
@@ -371,7 +369,7 @@ export const LorryProfilePage: React.FC = () => {
             {/* Level 3: Diesel Sub-Section Detail Views */}
             {activeSection === 'diesel' && activeDieselSub && activeDieselMeta && (
               <div className="space-y-4">
-                {activeDieselSub === 'calculator' || activeDieselSub === 'reports' || activeDieselSub === 'scanner' ? (
+                {activeDieselSub === 'calculator' || activeDieselSub === 'scanner' ? (
                   <div className="border-b border-slate-200 pb-4 space-y-1.5">
                     <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">
                       <button
@@ -400,21 +398,13 @@ export const LorryProfilePage: React.FC = () => {
                     </nav>
                     <h1 className="text-xl font-bold tracking-tight text-slate-900 sm:text-2xl">
                       {activeDieselSub === 'calculator'
-                        ? navState?.fromServiceId === 'saved-fuel'
-                          ? 'Saved Fuel Estimates'
-                          : 'Diesel Calculator'
-                        : activeDieselSub === 'reports'
-                          ? 'Purchased Diesel Reports'
-                          : 'Add Fuel & Receipt Scanner'}
+                        ? 'Diesel Calculator'
+                        : 'Fuel Receipt Scanner'}
                     </h1>
                     <p className="text-xs text-slate-500">
                       {activeDieselSub === 'calculator'
-                        ? navState?.fromServiceId === 'saved-fuel'
-                          ? 'Saved trip fuel estimates for this lorry (strictly separate from actual diesel purchases).'
-                          : "Plan your truck's fuel requirements and trip cost estimates."
-                        : activeDieselSub === 'reports'
-                          ? 'Track actual diesel purchases, average price per litre, receipts, and trip-wise spend.'
-                          : 'Log a manual fuel purchase or scan a diesel receipt with OCR, verify fields, and confirm payment status.'}
+                        ? "Plan your truck's fuel requirements and trip cost estimates."
+                        : 'Log a manual fuel purchase or scan a diesel receipt with OCR, verify fields, and confirm payment status.'}
                     </p>
                   </div>
                 ) : (
@@ -424,23 +414,9 @@ export const LorryProfilePage: React.FC = () => {
                   </div>
                 )}
 
-                {activeDieselSub === 'calculator' &&
-                  (navState?.fromServiceId === 'saved-fuel' ? (
-                    <SavedFuelSection
-                      key={`${lorry.id}-saved`}
-                      lorry={lorry}
-                      onOpenCalculator={() =>
-                        navigate(`/fleet/${lorry.id}/diesel/calculator`, {
-                          state: {
-                            ...navState,
-                            fromServiceId: 'diesel-calculator',
-                          },
-                        })
-                      }
-                    />
-                  ) : (
-                    <FuelCalculatorSection key={lorry.id} lorry={lorry} />
-                  ))}
+                {activeDieselSub === 'calculator' && (
+                  <FuelCalculatorSection key={lorry.id} lorry={lorry} />
+                )}
                 {activeDieselSub === 'receipts' && (
                   <FuelReceiptsSection
                     key={lorry.id}
@@ -463,31 +439,36 @@ export const LorryProfilePage: React.FC = () => {
                     }
                   />
                 )}
-                {activeDieselSub === 'reports' && (
-                  <PurchasedDieselReportsSection
-                    key={lorry.id}
-                    lorry={lorry}
-                    onSwitchLorry={(nextId) =>
-                      navigate(`/fleet/${nextId}/diesel/reports`, {
-                        state: { returnSheet: 'diesel' },
-                      })
-                    }
-                  />
-                )}
               </div>
             )}
 
-            {/* Level 2: Maintenance & Lorry Cost Management Dashboard */}
+            {/* Level 2: Maintenance & Trip Expenses (Screen 1) */}
             {activeSection === 'maintenance' && !activeMaintenanceSub && (
               <MaintenanceDashboardSection
                 key={lorry.id}
                 lorry={lorry}
+                initialTripId={new URLSearchParams(location.search).get('trip') ?? undefined}
                 onOpenSection={(sub) => navigate(`/fleet/${lorry.id}/maintenance/${sub}`)}
               />
             )}
 
-            {/* Level 3: Maintenance Sub-Section Detail Views */}
-            {activeSection === 'maintenance' && activeMaintenanceSub && activeMaintenanceMeta && (
+            {/* Level 3: Trip Expense & Profit History (Screen 2) */}
+            {activeSection === 'maintenance' && activeMaintenanceSub === 'history' && (
+              <TripExpenseProfitHistorySection
+                key={lorry.id}
+                lorry={lorry}
+                onBackToMaintenance={() => navigate(`/fleet/${lorry.id}/maintenance`)}
+                onEditTrip={(tripId) =>
+                  navigate(`/fleet/${lorry.id}/maintenance?trip=${encodeURIComponent(tripId)}`)
+                }
+              />
+            )}
+
+            {/* Level 3: Other Maintenance Sub-Section Detail Views */}
+            {activeSection === 'maintenance' &&
+              activeMaintenanceSub &&
+              activeMaintenanceSub !== 'history' &&
+              activeMaintenanceMeta && (
               <div className="space-y-4">
                 <div className="border-b border-slate-200 pb-3 space-y-1">
                   <nav aria-label="Breadcrumb" className="flex flex-wrap items-center gap-1.5 text-xs text-slate-500">

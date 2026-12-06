@@ -1,8 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import {
-  BarChart3,
   Bookmark,
-  BookmarkCheck,
   Calculator,
   ChevronRight,
   FilePlus2,
@@ -96,7 +94,7 @@ export const ALL_SERVICES_GROUPS: PopupServiceGroup[] = [
       },
       {
         id: 'add-fuel',
-        label: 'Add Fuel',
+        label: 'Fuel Receipt Scanner',
         subtitle: 'Scan or log diesel receipt',
         icon: Fuel,
         targetPath: '/diesel/scanner',
@@ -108,22 +106,6 @@ export const ALL_SERVICES_GROUPS: PopupServiceGroup[] = [
         subtitle: 'Past diesel purchases',
         icon: History,
         targetPath: '/diesel/receipts',
-        iconColorClass: 'text-[#FACC15]',
-      },
-      {
-        id: 'fuel-reports',
-        label: 'Fuel Reports',
-        subtitle: 'Litres, spend & averages',
-        icon: BarChart3,
-        targetPath: '/diesel/reports',
-        iconColorClass: 'text-[#FACC15]',
-      },
-      {
-        id: 'saved-fuel',
-        label: 'Saved Fuel',
-        subtitle: 'Saved trip fuel estimates',
-        icon: BookmarkCheck,
-        targetPath: '/diesel/calculator',
         iconColorClass: 'text-[#FACC15]',
       },
     ],

@@ -1,31 +1,35 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
+  AlertTriangle,
   Camera,
   CheckCircle2,
   ChevronDown,
   ChevronUp,
+  Clock,
   FileImage,
   Loader2,
   RefreshCw,
+  RotateCcw,
   Save,
   ScanLine,
   Upload,
   X,
+  ZoomIn,
+  ZoomOut,
 } from 'lucide-react';
 import { clsx } from 'clsx';
-import { Button } from '../common/Button';
+import { Modal } from '../common/Modal';
 import { Lorry } from '../../types/lorry';
 import {
   OcrExtractedReceipt,
   ReceiptPaymentMethod,
   ReceiptPaymentStatus,
 } from '../../types/fuelReceipt';
-import { LorryService } from '../../services/lorryService';
 import { FuelReceiptService } from '../../services/fuelReceiptService';
 import { TripService } from '../../services/tripService';
 import { runReceiptOcr } from '../../utils/receiptOcrParser';
-import { formatINR } from '../../utils/formatters';
+import { formatDateOnly, formatINR } from '../../utils/formatters';
 
 interface FuelReceiptScannerSectionProps {
   lorry: Lorry;
@@ -41,18 +45,30 @@ const PAYMENT_METHODS: ReceiptPaymentMethod[] = [
 ];
 
 const MAX_FILE_BYTES = 10 * 1024 * 1024; // 10 MB
-
 const todayIso = () => new Date().toISOString().slice(0, 10);
+
+type FieldOcrState = 'extracted' | 'missing' | 'verify';
+
+function getFieldBadge(state: FieldOcrState): { label: string; className: string } {
+  if (state === 'extracted') {
+    return { label: 'Extracted', className: 'text-[#86EFAC]' };
+  }
+  if (state === 'missing') {
+    return { label: 'Not found', className: 'text-[#FDE68A]' };
+  }
+  return { label: 'Verify', className: 'text-[#C8C5CA]' };
+}
 
 export const FuelReceiptScannerSection: React.FC<FuelReceiptScannerSectionProps> = ({
   lorry,
   onSaved,
 }) => {
-  const allLorries = useMemo(() => LorryService.getAllLorries(), []);
+  const [tick, setTick] = useState(0);
 
-  // Image capture / upload state
+  // Image capture / upload / zoom state
   const [imageDataUrl, setImageDataUrl] = useState<string | null>(null);
   const [imageFileName, setImageFileName] = useState<string>('');
+  const [zoomScale, setZoomScale] = useState<number>(100);
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraError, setCameraError] = useState<string | null>(null);
 
@@ -68,10 +84,9 @@ export const FuelReceiptScannerSection: React.FC<FuelReceiptScannerSectionProps>
   const [ocrResult, setOcrResult] = useState<OcrExtractedReceipt | null>(null);
   const [ocrError, setOcrError] = useState<string | null>(null);
   const [showRawOcr, setShowRawOcr] = useState(false);
-  const [showVerificationForm, setShowVerificationForm] = useState(false);
+  const [plateMismatchWarning, setPlateMismatchWarning] = useState<string | null>(null);
 
-  // Editable verification form fields
-  const [selectedLorryId, setSelectedLorryId] = useState(lorry.id);
+  // Editable receipt fields (strictly scoped to `lorry.id` — never cross-lorry)
   const [selectedTripId, setSelectedTripId] = useState<string>('');
   const [fuelStation, setFuelStation] = useState('');
   const [stationLocation, setStationLocation] = useState('');
@@ -87,14 +102,42 @@ export const FuelReceiptScannerSection: React.FC<FuelReceiptScannerSectionProps>
   const [notes, setNotes] = useState('');
   const [gstDetails, setGstDetails] = useState('');
 
-  const lorryTrips = useMemo(() => TripService.getByLorryId(selectedLorryId), [selectedLorryId]);
-
-  // Payment status — ALWAYS starts unselected; owner must explicitly confirm PAID or UNPAID
-  const [paymentStatus, setPaymentStatus] = useState<ReceiptPaymentStatus | null>(null);
+  // Payment confirmation modal state (user must explicitly choose PAID or UNPAID)
+  const [isPaymentModalOpen, setIsPaymentModalOpen] = useState(false);
+  const [pendingPaidChoice, setPendingPaidChoice] = useState(false);
   const [paymentDate, setPaymentDate] = useState(todayIso());
   const [paymentMethod, setPaymentMethod] = useState<ReceiptPaymentMethod>('UPI');
+  const [modalError, setModalError] = useState<string | null>(null);
 
   const [formError, setFormError] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<string | null>(null);
+
+  useEffect(() => {
+    const u1 = FuelReceiptService.subscribe(() => setTick((t) => t + 1));
+    const u2 = TripService.subscribe(() => setTick((t) => t + 1));
+    return () => {
+      u1();
+      u2();
+    };
+  }, []);
+
+  // Strictly lorry-scoped trips and saved fuel receipt history
+  const lorryTrips = useMemo(
+    () => TripService.getByLorryId(lorry.id),
+    [lorry.id, tick]
+  );
+
+  const tripById = useMemo(() => {
+    const map = new Map(lorryTrips.map((t) => [t.id, t]));
+    return map;
+  }, [lorryTrips]);
+
+  const selectedTrip = selectedTripId ? tripById.get(selectedTripId) ?? null : null;
+
+  const recentReceipts = useMemo(
+    () => FuelReceiptService.getByLorryId(lorry.id),
+    [lorry.id, tick]
+  );
 
   // Stop camera stream on unmount
   const stopCamera = () => {
@@ -122,7 +165,6 @@ export const FuelReceiptScannerSection: React.FC<FuelReceiptScannerSectionProps>
     setOcrError(null);
 
     if (!navigator.mediaDevices || !navigator.mediaDevices.getUserMedia) {
-      // Fallback to native mobile camera file input
       mobileCameraInputRef.current?.click();
       return;
     }
@@ -157,10 +199,11 @@ export const FuelReceiptScannerSection: React.FC<FuelReceiptScannerSectionProps>
     stopCamera();
     setImageDataUrl(dataUrl);
     setImageFileName(`camera-receipt-${Date.now()}.jpg`);
+    setZoomScale(100);
     setOcrResult(null);
     setOcrError(null);
-    setShowVerificationForm(false);
-    setPaymentStatus(null);
+    setPlateMismatchWarning(null);
+    setFeedback('Captured receipt photo. Click Scan Receipt to run OCR extraction.');
   };
 
   const handleFileSelected = (e: React.ChangeEvent<HTMLInputElement>) => {
@@ -181,36 +224,31 @@ export const FuelReceiptScannerSection: React.FC<FuelReceiptScannerSectionProps>
     setCameraError(null);
     setOcrError(null);
     setOcrResult(null);
-    setShowVerificationForm(false);
-    setPaymentStatus(null);
+    setPlateMismatchWarning(null);
 
     const reader = new FileReader();
     reader.onload = () => {
       if (typeof reader.result === 'string') {
         setImageDataUrl(reader.result);
         setImageFileName(file.name);
+        setZoomScale(100);
+        setFeedback(`Loaded "${file.name}". Click Scan Receipt to extract details via OCR.`);
       }
     };
     reader.readAsDataURL(file);
   };
 
-  const handleRetake = () => {
-    setImageDataUrl(null);
-    setImageFileName('');
-    setOcrResult(null);
-    setOcrError(null);
-    setShowVerificationForm(false);
-    setPaymentStatus(null);
-    setFormError(null);
-  };
-
   const handleRunOcr = async () => {
-    if (!imageDataUrl) return;
+    if (!imageDataUrl) {
+      setOcrError('Upload or capture a receipt image first before scanning.');
+      return;
+    }
     setIsScanning(true);
     setOcrProgress(0);
     setOcrStatusText('Initializing Tesseract OCR engine...');
     setOcrError(null);
     setFormError(null);
+    setPlateMismatchWarning(null);
 
     try {
       const extracted = await runReceiptOcr(imageDataUrl, (pct, status) => {
@@ -225,34 +263,73 @@ export const FuelReceiptScannerSection: React.FC<FuelReceiptScannerSectionProps>
       setReceiptTime(extracted.receiptTime);
       setDieselLitres(extracted.dieselLitres);
       setPricePerLitre(extracted.pricePerLitre);
+      // Preserve OCR-extracted totalAmount verbatim (never overwrite silently)
       setTotalAmount(extracted.totalAmount);
       setGstDetails(extracted.gstDetails);
 
-      // If OCR detected a vehicle plate matching a registered lorry, select it; otherwise keep current lorry
+      // Informational check ONLY — never switch away from the selected lorry
       if (extracted.lorryRegistration) {
-        const norm = extracted.lorryRegistration.replace(/\s+/g, '').toUpperCase();
-        const matched = allLorries.find(
-          (l) => l.registrationNumber.replace(/\s+/g, '').toUpperCase() === norm
-        );
-        if (matched) setSelectedLorryId(matched.id);
+        const extractedNorm = extracted.lorryRegistration.replace(/\s+/g, '').toUpperCase();
+        const currentNorm = lorry.registrationNumber.replace(/\s+/g, '').toUpperCase();
+        if (extractedNorm !== currentNorm) {
+          setPlateMismatchWarning(
+            `OCR read plate "${extracted.lorryRegistration}", while this scanner is scoped to ${lorry.registrationNumber}. Please verify you are logging this receipt under the correct lorry.`
+          );
+        }
       }
 
-      // IMPORTANT: Never auto-mark as PAID even if OCR detected a payment keyword
-      setPaymentStatus(null);
-      setShowVerificationForm(true);
+      // Informational payment method hint only — never auto-marks PAID
+      if (
+        extracted.detectedPaymentHint &&
+        PAYMENT_METHODS.includes(extracted.detectedPaymentHint as ReceiptPaymentMethod)
+      ) {
+        setPaymentMethod(extracted.detectedPaymentHint as ReceiptPaymentMethod);
+      }
+
+      setFeedback(
+        `OCR extraction complete (${extracted.confidence}% confidence). Verify values against the receipt and click Save Fuel Record.`
+      );
     } catch (err) {
       setOcrError(
         err instanceof Error
           ? err.message
           : 'OCR extraction failed. You can still enter the receipt details manually below.'
       );
-      setShowVerificationForm(true);
     } finally {
       setIsScanning(false);
     }
   };
 
-  // Auto-calculate total when litres and price are edited
+  const handleResetForm = () => {
+    stopCamera();
+    setImageDataUrl(null);
+    setImageFileName('');
+    setZoomScale(100);
+    setCameraError(null);
+    setOcrResult(null);
+    setOcrError(null);
+    setShowRawOcr(false);
+    setPlateMismatchWarning(null);
+    setSelectedTripId('');
+    setFuelStation('');
+    setStationLocation('');
+    setReceiptNumber('');
+    setReceiptDate(todayIso());
+    setReceiptTime('');
+    setDieselLitres('');
+    setPricePerLitre('');
+    setTotalAmount('');
+    setOdometerReadingKm(lorry.odometerReadingKm ? String(lorry.odometerReadingKm) : '');
+    setNotes('');
+    setGstDetails('');
+    setFormError(null);
+    setFeedback(null);
+    setIsPaymentModalOpen(false);
+    setPendingPaidChoice(false);
+    setModalError(null);
+  };
+
+  // Computed litres × price (used for discrepancy check; NEVER overwrites OCR total silently)
   const computedTotal = useMemo(() => {
     const l = parseFloat(dieselLitres);
     const p = parseFloat(pricePerLitre);
@@ -262,21 +339,35 @@ export const FuelReceiptScannerSection: React.FC<FuelReceiptScannerSectionProps>
     return null;
   }, [dieselLitres, pricePerLitre]);
 
-  const handleLitresOrPriceChange = (nextLitres: string, nextPrice: string) => {
-    setDieselLitres(nextLitres);
-    setPricePerLitre(nextPrice);
-    const l = parseFloat(nextLitres);
-    const p = parseFloat(nextPrice);
-    if (Number.isFinite(l) && l > 0 && Number.isFinite(p) && p > 0) {
-      setTotalAmount((Math.round(l * p * 100) / 100).toFixed(2));
+  const parsedTotal = parseFloat(totalAmount);
+  const totalDiscrepancy = useMemo(() => {
+    if (computedTotal === null || !Number.isFinite(parsedTotal) || parsedTotal <= 0) {
+      return null;
     }
+    const diff = Math.abs(parsedTotal - computedTotal);
+    if (diff > 0.5) {
+      return {
+        enteredTotal: parsedTotal,
+        computedTotal,
+        diff: Math.round(diff * 100) / 100,
+      };
+    }
+    return null;
+  }, [computedTotal, parsedTotal]);
+
+  const fieldStatus = (ocrVal: string | undefined, currentVal: string): FieldOcrState => {
+    if (!ocrResult) return 'verify';
+    if (ocrVal && ocrVal.trim().length > 0) return 'extracted';
+    if (!currentVal.trim()) return 'missing';
+    return 'verify';
   };
 
-  const handleSaveReceipt = (e: React.FormEvent) => {
+  // Validate required fields before opening Paid / Unpaid Confirmation Modal
+  const handleOpenSaveConfirmation = (e: React.FormEvent) => {
     e.preventDefault();
     setFormError(null);
+    setModalError(null);
 
-    const targetLorry = allLorries.find((l) => l.id === selectedLorryId) ?? lorry;
     const litres = parseFloat(dieselLitres);
     const price = parseFloat(pricePerLitre);
     const total = parseFloat(totalAmount);
@@ -290,7 +381,7 @@ export const FuelReceiptScannerSection: React.FC<FuelReceiptScannerSectionProps>
       return;
     }
     if (!receiptDate) {
-      setFormError('Receipt date is required.');
+      setFormError('Transaction date is required.');
       return;
     }
     if (!Number.isFinite(litres) || litres <= 0) {
@@ -302,14 +393,7 @@ export const FuelReceiptScannerSection: React.FC<FuelReceiptScannerSectionProps>
       return;
     }
     if (!Number.isFinite(total) || total <= 0) {
-      setFormError('Enter a valid total amount greater than zero.');
-      return;
-    }
-    const expectedTotal = litres * price;
-    if (Math.abs(total - expectedTotal) > Math.max(5, expectedTotal * 0.05)) {
-      setFormError(
-        `Total amount (₹${total.toFixed(2)}) is inconsistent with ${litres} L × ₹${price}/L (expected ~₹${expectedTotal.toFixed(2)}).`
-      );
+      setFormError('Enter a valid total fuel amount greater than zero.');
       return;
     }
     const odoVal = odometerReadingKm.trim() ? Number(odometerReadingKm) : undefined;
@@ -317,19 +401,27 @@ export const FuelReceiptScannerSection: React.FC<FuelReceiptScannerSectionProps>
       setFormError('Odometer reading must be a valid non-negative number.');
       return;
     }
-    if (!paymentStatus) {
-      setFormError('Please explicitly select Payment Status (PAID or UNPAID) before saving.');
-      return;
-    }
-    if (paymentStatus === 'PAID' && (!paymentDate || !paymentMethod)) {
-      setFormError('Please enter both Payment Date and Payment Method for a PAID receipt.');
+
+    setPendingPaidChoice(false);
+    setIsPaymentModalOpen(true);
+  };
+
+  const handleFinalizeSave = (status: ReceiptPaymentStatus) => {
+    setModalError(null);
+    const litres = parseFloat(dieselLitres);
+    const price = parseFloat(pricePerLitre);
+    const total = parseFloat(totalAmount);
+    const odoVal = odometerReadingKm.trim() ? Number(odometerReadingKm) : undefined;
+
+    if (status === 'PAID' && (!paymentDate || !paymentMethod)) {
+      setModalError('Please provide both Payment Date and Payment Method for a PAID receipt.');
       return;
     }
 
     try {
       FuelReceiptService.addReceipt({
-        lorryId: targetLorry.id,
-        lorryRegistration: targetLorry.registrationNumber,
+        lorryId: lorry.id,
+        lorryRegistration: lorry.registrationNumber,
         tripId: selectedTripId || undefined,
         fuelStation: fuelStation.trim(),
         stationLocation: stationLocation.trim() || undefined,
@@ -342,26 +434,36 @@ export const FuelReceiptScannerSection: React.FC<FuelReceiptScannerSectionProps>
         odometerReadingKm: odoVal,
         notes: notes.trim() || undefined,
         gstDetails: gstDetails.trim() || undefined,
-        paymentStatus,
-        paymentDate: paymentStatus === 'PAID' ? paymentDate : undefined,
-        paymentMethod: paymentStatus === 'PAID' ? paymentMethod : undefined,
+        paymentStatus: status,
+        paymentDate: status === 'PAID' ? paymentDate : undefined,
+        paymentMethod: status === 'PAID' ? paymentMethod : undefined,
         imageDataUrl: imageDataUrl ?? undefined,
         imageFileName: imageFileName || undefined,
         ocrExtracted: !!ocrResult,
       });
 
-      onSaved(targetLorry.id);
+      setIsPaymentModalOpen(false);
+      onSaved(lorry.id);
     } catch (err) {
-      setFormError(err instanceof Error ? err.message : 'Failed to save fuel receipt.');
+      setModalError(err instanceof Error ? err.message : 'Failed to save fuel receipt.');
     }
   };
 
   const inputCls =
-    'min-h-[44px] w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm sm:text-xs text-slate-900 focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500';
+    'min-h-[42px] w-full rounded-[10px] border border-[#353438] bg-[#1B1B1E] px-3 py-2 text-sm text-[#E4E1E6] placeholder:text-[#9C8F78] focus:border-[#F5B800] focus:outline-none focus:ring-1 focus:ring-[#F5B800]';
+
+  const stationBadge = getFieldBadge(fieldStatus(ocrResult?.fuelStation, fuelStation));
+  const receiptNoBadge = getFieldBadge(fieldStatus(ocrResult?.receiptNumber, receiptNumber));
+  const dateBadge = getFieldBadge(fieldStatus(ocrResult?.receiptDate, receiptDate));
+  const timeBadge = getFieldBadge(fieldStatus(ocrResult?.receiptTime, receiptTime));
+  const litresBadge = getFieldBadge(fieldStatus(ocrResult?.dieselLitres, dieselLitres));
+  const rateBadge = getFieldBadge(fieldStatus(ocrResult?.pricePerLitre, pricePerLitre));
+  const totalBadge = getFieldBadge(fieldStatus(ocrResult?.totalAmount, totalAmount));
+  const gstBadge = getFieldBadge(fieldStatus(ocrResult?.gstDetails, gstDetails));
 
   return (
-    <div className="space-y-6">
-      {/* Hidden file inputs */}
+    <div className="fleetos-calc-body mx-auto w-full max-w-7xl space-y-5 rounded-[16px] bg-[#0E0E11] p-4 text-[#E4E1E6] sm:p-6">
+      {/* Hidden File Inputs */}
       <input
         ref={uploadInputRef}
         type="file"
@@ -378,656 +480,854 @@ export const FuelReceiptScannerSection: React.FC<FuelReceiptScannerSectionProps>
         onChange={handleFileSelected}
       />
 
-      {/* Entry Method Mode Switcher: Manual Fuel Entry vs Scan Receipt (OCR) */}
-      <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-slate-800 bg-[#0e1320] p-2">
-        <button
-          type="button"
-          onClick={() => {
-            stopCamera();
-            setShowVerificationForm(true);
-            setFormError(null);
-          }}
-          className={clsx(
-            'flex-1 min-h-[44px] rounded-xl px-4 py-2 text-xs font-bold transition-all',
-            showVerificationForm && !ocrResult
-              ? 'bg-[#f5c431] text-[#0b101d] shadow-sm'
-              : 'text-slate-300 hover:bg-white/5 hover:text-white'
-          )}
-        >
-          Manual Fuel Entry
-        </button>
-        <button
-          type="button"
-          onClick={() => {
-            setShowVerificationForm(false);
-            setFormError(null);
-          }}
-          className={clsx(
-            'flex-1 min-h-[44px] rounded-xl px-4 py-2 text-xs font-bold transition-all',
-            !showVerificationForm || !!ocrResult
-              ? 'bg-[#f5c431] text-[#0b101d] shadow-sm'
-              : 'text-slate-300 hover:bg-white/5 hover:text-white'
-          )}
-        >
-          Scan Receipt (OCR)
-        </button>
+      {/* Contextual Header Strip */}
+      <div className="flex flex-col justify-between gap-3 rounded-[16px] border border-[#353438] bg-[#131316] p-4 sm:flex-row sm:items-center sm:px-6">
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-[10px] bg-[#F5B800] text-[#1B1B1E]">
+            <ScanLine className="h-5 w-5 stroke-[2.2]" />
+          </div>
+          <div className="min-w-0">
+            <p className="text-[11px] font-semibold uppercase tracking-[0.06em] text-[#C8C5CA]">
+              Diesel Management / Fuel Receipt Scanner
+            </p>
+            <h2 className="fleetos-calc-headline truncate text-[20px] font-semibold leading-7 tracking-[-0.25px] text-[#E4E1E6]">
+              Fuel Receipt Scanner
+            </h2>
+          </div>
+        </div>
+
+        {/* Selected Lorry Context Pill */}
+        <div className="inline-flex items-center gap-2 self-start rounded-full border border-[#353438] bg-[#1B1B1E] px-3.5 py-1.5 sm:self-auto shrink-0">
+          <span className="h-2 w-2 rounded-full bg-[#F5B800]" aria-hidden="true" />
+          <span className="fleetos-calc-mono text-xs font-bold text-[#F5B800] tabular-nums">
+            {lorry.registrationNumber}
+          </span>
+          <span className="hidden text-xs text-[#C8C5CA] md:inline">
+            · {lorry.model}
+          </span>
+        </div>
       </div>
 
-      {/* STAGE 1: Capture / Upload / Preview / Scan */}
-      {!showVerificationForm && (
-        <div className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-5">
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-            <div>
-              <h2 className="text-sm font-bold text-slate-900">1. Capture or Upload Diesel Receipt</h2>
-              <p className="text-xs text-slate-500">
-                Use your phone camera or upload a receipt photo (JPG/PNG/WEBP, max 10 MB), then run OCR extraction.
-              </p>
-            </div>
-            <span className="rounded bg-blue-50 border border-blue-200 px-2 py-0.5 text-[10px] font-bold uppercase text-blue-700">
-              Tesseract.js OCR
-            </span>
+      {/* Compact Top Upload & Scan Strip (Stitch Design) */}
+      <section
+        aria-label="Upload and Scan Receipt"
+        className="flex flex-col justify-between gap-3 rounded-[16px] border border-[#353438] bg-[#131316] px-4 py-3.5 sm:flex-row sm:items-center sm:px-5"
+      >
+        <div className="flex min-w-0 items-center gap-3">
+          <Upload className="h-5 w-5 shrink-0 text-[#F5B800]" aria-hidden="true" />
+          <div className="min-w-0">
+            <p className="text-xs font-semibold text-[#E4E1E6]">
+              Upload or capture complete receipt image (JPG, PNG, WEBP · max 10 MB)
+            </p>
+            <p className="truncate text-xs text-[#C8C5CA]">
+              Full receipt is scanned locally using Tesseract.js OCR for verification
+            </p>
           </div>
+        </div>
 
-          {cameraError && (
-            <div className="flex items-start gap-2 rounded-lg border border-amber-200 bg-amber-50 p-3 text-xs text-amber-800">
-              <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0 text-amber-600" />
-              <span>{cameraError}</span>
-            </div>
-          )}
+        <div className="flex flex-wrap items-center gap-2 shrink-0">
+          <button
+            type="button"
+            disabled={isScanning}
+            onClick={handleOpenCamera}
+            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[10px] border border-[#353438] bg-[#1B1B1E] px-3.5 text-xs font-semibold text-[#E4E1E6] transition-colors hover:border-[#F5B800] disabled:opacity-50"
+          >
+            <Camera className="h-4 w-4 text-[#F5B800]" />
+            Camera
+          </button>
 
-          {/* Live Camera Stream */}
-          {cameraActive && (
-            <div className="space-y-3">
-              <div className="relative overflow-hidden rounded-xl border border-slate-300 bg-slate-950">
-                <video
-                  ref={videoRef}
-                  playsInline
-                  muted
-                  className="max-h-96 w-full object-contain"
-                />
-              </div>
-              <div className="flex flex-col sm:flex-row gap-3">
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="lg"
-                  leftIcon={<Camera className="h-4 w-4" />}
-                  onClick={handleCapturePhoto}
-                  className="min-h-[48px] flex-1"
-                >
-                  Capture Receipt
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="lg"
-                  leftIcon={<X className="h-4 w-4" />}
-                  onClick={stopCamera}
-                  className="min-h-[48px]"
-                >
-                  Cancel Camera
-                </Button>
-              </div>
-            </div>
-          )}
+          <button
+            type="button"
+            disabled={isScanning}
+            onClick={() => uploadInputRef.current?.click()}
+            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[10px] border border-[#353438] bg-[#1B1B1E] px-3.5 text-xs font-semibold text-[#E4E1E6] transition-colors hover:border-[#F5B800] disabled:opacity-50"
+          >
+            <Upload className="h-4 w-4 text-[#F5B800]" />
+            Upload Receipt
+          </button>
 
-          {/* Initial Action Buttons (No Image Yet) */}
-          {!cameraActive && !imageDataUrl && (
-            <div className="space-y-4">
-              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-                <button
-                  type="button"
-                  onClick={handleOpenCamera}
-                  className="flex min-h-[140px] flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/70 p-6 text-center hover:border-blue-400 hover:bg-blue-50/40 transition-colors"
-                >
-                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-[#0b1329] text-white">
-                    <Camera className="h-6 w-6" />
-                  </div>
-                  <div>
-                    <p className="text-sm font-bold text-slate-900">Open Camera</p>
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      Capture a live photo of the fuel pump receipt
-                    </p>
-                  </div>
-                </button>
+          <button
+            type="button"
+            disabled={isScanning || !imageDataUrl}
+            onClick={handleRunOcr}
+            className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[10px] bg-[#F5B800] px-4 text-xs font-semibold text-[#1B1B1E] transition-colors hover:bg-[#FFDF9F] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            {isScanning ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                Scanning ({ocrProgress}%)
+              </>
+            ) : (
+              <>
+                <ScanLine className="h-4 w-4" />
+                Scan Receipt
+              </>
+            )}
+          </button>
+        </div>
+      </section>
 
-                <button
-                  type="button"
-                  onClick={() => uploadInputRef.current?.click()}
-                  className="flex min-h-[140px] flex-col items-center justify-center gap-3 rounded-xl border-2 border-dashed border-slate-300 bg-slate-50/70 p-6 text-center hover:border-blue-400 hover:bg-blue-50/40 transition-colors"
-                >
-                  <div className="flex h-12 w-12 items-center justify-center rounded-xl bg-blue-600 text-white">
-                    <Upload className="h-6 w-6" />
-                  </div>
-                  <div>
-                    <p className="text-sm font-bold text-slate-900">Upload Receipt</p>
-                    <p className="mt-0.5 text-xs text-slate-500">
-                      Select an existing receipt image from your device
-                    </p>
-                  </div>
-                </button>
-              </div>
+      {/* Live Camera Stream View (when active) */}
+      {cameraActive && (
+        <section className="space-y-3 rounded-[16px] border border-[#353438] bg-[#131316] p-4">
+          <div className="relative overflow-hidden rounded-[12px] border border-[#353438] bg-black">
+            <video
+              ref={videoRef}
+              playsInline
+              muted
+              className="max-h-96 w-full object-contain"
+            />
+          </div>
+          <div className="flex flex-col gap-2 sm:flex-row">
+            <button
+              type="button"
+              onClick={handleCapturePhoto}
+              className="inline-flex min-h-[44px] flex-1 items-center justify-center gap-2 rounded-[10px] bg-[#F5B800] px-4 py-2 text-sm font-semibold text-[#1B1B1E] hover:bg-[#FFDF9F]"
+            >
+              <Camera className="h-4 w-4" />
+              Capture Receipt
+            </button>
+            <button
+              type="button"
+              onClick={stopCamera}
+              className="inline-flex min-h-[44px] items-center justify-center gap-1.5 rounded-[10px] border border-[#353438] bg-[#1B1B1E] px-4 py-2 text-sm font-semibold text-[#E4E1E6] hover:border-[#F5B800]"
+            >
+              <X className="h-4 w-4" />
+              Cancel Camera
+            </button>
+          </div>
+        </section>
+      )}
 
-              <div className="text-center">
-                <button
-                  type="button"
-                  onClick={() => setShowVerificationForm(true)}
-                  className="text-xs font-semibold text-blue-600 hover:text-blue-800"
-                >
-                  Or enter receipt details manually without an image
-                </button>
-              </div>
-            </div>
-          )}
-
-          {/* Receipt Preview + Scan Button */}
-          {!cameraActive && imageDataUrl && (
-            <div className="space-y-4">
-              <div className="rounded-xl border border-slate-200 bg-slate-50 p-3">
-                <div className="mb-2 flex items-center justify-between text-xs text-slate-500">
-                  <span className="flex items-center gap-1.5 font-medium text-slate-700 truncate">
-                    <FileImage className="h-4 w-4 text-blue-600 flex-shrink-0" />
-                    <span className="truncate">{imageFileName || 'Captured receipt'}</span>
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleRetake}
-                    disabled={isScanning}
-                    className="inline-flex items-center gap-1 font-semibold text-rose-600 hover:text-rose-800 disabled:opacity-50"
-                  >
-                    <RefreshCw className="h-3.5 w-3.5" /> Retake / Replace
-                  </button>
-                </div>
-                <img
-                  src={imageDataUrl}
-                  alt="Fuel receipt preview"
-                  className="mx-auto max-h-96 rounded-lg border border-slate-200 bg-white object-contain"
-                />
-              </div>
-
-              {isScanning && (
-                <div className="rounded-xl border border-blue-200 bg-blue-50/70 p-4 space-y-2">
-                  <div className="flex items-center justify-between text-xs font-semibold text-blue-900">
-                    <span className="flex items-center gap-2">
-                      <Loader2 className="h-4 w-4 animate-spin text-blue-600" />
-                      {ocrStatusText || 'Scanning receipt...'}
-                    </span>
-                    <span className="font-mono">{ocrProgress}%</span>
-                  </div>
-                  <div className="h-2 overflow-hidden rounded-full bg-blue-100">
-                    <div
-                      className="h-2 rounded-full bg-blue-600 transition-all duration-150"
-                      style={{ width: `${ocrProgress}%` }}
-                    />
-                  </div>
-                </div>
-              )}
-
-              <div className="flex flex-col sm:flex-row gap-3">
-                <Button
-                  type="button"
-                  variant="primary"
-                  size="lg"
-                  leftIcon={<ScanLine className="h-4 w-4" />}
-                  onClick={handleRunOcr}
-                  isLoading={isScanning}
-                  className="min-h-[48px] flex-1"
-                >
-                  Scan Receipt
-                </Button>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="lg"
-                  onClick={() => setShowVerificationForm(true)}
-                  disabled={isScanning}
-                  className="min-h-[48px]"
-                >
-                  Skip OCR & Enter Manually
-                </Button>
-              </div>
-            </div>
-          )}
+      {/* OCR Progress Bar */}
+      {isScanning && (
+        <div className="space-y-2 rounded-[12px] border border-[#F5B800]/40 bg-[#131316] p-4">
+          <div className="flex items-center justify-between text-xs font-semibold text-[#E4E1E6]">
+            <span className="flex items-center gap-2">
+              <Loader2 className="h-4 w-4 animate-spin text-[#F5B800]" />
+              {ocrStatusText || 'Scanning receipt via Tesseract.js...'}
+            </span>
+            <span className="fleetos-calc-mono text-[#F5B800] tabular-nums">{ocrProgress}%</span>
+          </div>
+          <div className="h-2 overflow-hidden rounded-full bg-[#1B1B1E]">
+            <div
+              className="h-2 rounded-full bg-[#F5B800] transition-all duration-150"
+              style={{ width: `${ocrProgress}%` }}
+            />
+          </div>
         </div>
       )}
 
-      {/* STAGE 2: Verify Extracted Information + Confirm Payment Status + Save */}
-      {showVerificationForm && (
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {/* Original Receipt Image (Above on mobile, Left on desktop) */}
-          <div className="space-y-4 lg:col-span-5">
-            <div className="rounded-xl border border-slate-200 bg-white p-4 shadow-sm space-y-3">
-              <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-700">
-                  Original Receipt Image
-                </h3>
+      {/* Status / Error Banners */}
+      {cameraError && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-[12px] border border-[#FDE68A]/30 bg-[#78350F]/40 px-4 py-3 text-xs text-[#FDE68A]"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0" />
+          <span>{cameraError}</span>
+        </div>
+      )}
+
+      {ocrError && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-[12px] border border-rose-500/30 bg-rose-950/40 px-4 py-3 text-xs text-rose-200"
+        >
+          <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+          <span>{ocrError}</span>
+        </div>
+      )}
+
+      {plateMismatchWarning && (
+        <div
+          role="alert"
+          className="flex items-start gap-2 rounded-[12px] border border-[#FDE68A]/40 bg-[#78350F]/40 px-4 py-3 text-xs text-[#FDE68A]"
+        >
+          <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#F5B800]" />
+          <span>{plateMismatchWarning}</span>
+        </div>
+      )}
+
+      {feedback && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-3 rounded-[12px] border border-[#86EFAC]/30 bg-[#14532D]/70 px-4 py-2.5 text-xs font-medium text-[#86EFAC]"
+        >
+          <div className="flex items-center gap-2 min-w-0">
+            <CheckCircle2 className="h-4 w-4 shrink-0" />
+            <span className="truncate">{feedback}</span>
+          </div>
+          <button
+            type="button"
+            aria-label="Dismiss message"
+            onClick={() => setFeedback(null)}
+            className="rounded-full p-1 hover:bg-black/20"
+          >
+            <X className="h-3.5 w-3.5" />
+          </button>
+        </div>
+      )}
+
+      {/* Two-Column Workspace: Left Preview + Trip (4 cols) | Right Extracted Details (8 cols) */}
+      <div className="grid grid-cols-1 items-start gap-6 lg:grid-cols-12">
+        {/* LEFT COLUMN (4 cols): Original Receipt Preview + Assign to Trip */}
+        <section aria-label="Original Receipt and Trip" className="flex flex-col gap-4 lg:col-span-4">
+          {/* Original Receipt Card */}
+          <div className="flex flex-col gap-3 rounded-[16px] border border-[#353438] bg-[#131316] p-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="fleetos-calc-headline text-base font-semibold text-[#E4E1E6]">
+                Original Receipt
+              </h3>
+              <div className="flex items-center gap-1.5 shrink-0">
                 <button
                   type="button"
-                  onClick={handleRetake}
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-blue-600 hover:text-blue-800"
+                  disabled={!imageDataUrl || zoomScale <= 80}
+                  onClick={() => setZoomScale((z) => Math.max(80, z - 20))}
+                  aria-label="Zoom out receipt"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#353438] bg-[#1B1B1E] text-[#C8C5CA] transition-colors hover:border-[#F5B800] hover:text-[#E4E1E6] disabled:opacity-40"
                 >
-                  <RefreshCw className="h-3.5 w-3.5" /> Retake / Upload New
+                  <ZoomOut className="h-4 w-4" />
+                </button>
+                <button
+                  type="button"
+                  disabled={!imageDataUrl || zoomScale >= 160}
+                  onClick={() => setZoomScale((z) => Math.min(160, z + 20))}
+                  aria-label="Zoom in receipt"
+                  className="inline-flex h-8 w-8 items-center justify-center rounded-full border border-[#353438] bg-[#1B1B1E] text-[#C8C5CA] transition-colors hover:border-[#F5B800] hover:text-[#E4E1E6] disabled:opacity-40"
+                >
+                  <ZoomIn className="h-4 w-4" />
                 </button>
               </div>
+            </div>
 
-              {imageDataUrl ? (
-                <img
-                  src={imageDataUrl}
-                  alt="Uploaded fuel receipt"
-                  className="mx-auto max-h-[440px] w-full rounded-lg border border-slate-200 bg-slate-50 object-contain"
-                />
-              ) : (
-                <div className="rounded-lg border border-dashed border-slate-300 bg-slate-50 py-10 px-4 text-center space-y-3">
-                  <FileImage className="mx-auto h-8 w-8 text-slate-400" />
-                  <p className="text-xs text-slate-500">No receipt image attached.</p>
-                  <div className="flex justify-center gap-2">
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      leftIcon={<Camera className="h-3.5 w-3.5" />}
-                      onClick={() => {
-                        setShowVerificationForm(false);
-                        handleOpenCamera();
-                      }}
-                    >
-                      Camera
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      leftIcon={<Upload className="h-3.5 w-3.5" />}
-                      onClick={() => uploadInputRef.current?.click()}
-                    >
-                      Upload
-                    </Button>
-                  </div>
+            {imageDataUrl ? (
+              <>
+                <div className="flex max-h-[280px] items-center justify-center overflow-auto rounded-[12px] border border-[#353438] bg-[#1B1B1E] p-2">
+                  <img
+                    src={imageDataUrl}
+                    alt="Original uploaded fuel receipt"
+                    style={{ transform: `scale(${zoomScale / 100})`, transformOrigin: 'center center' }}
+                    className="max-h-[250px] rounded object-contain transition-transform duration-150"
+                  />
                 </div>
-              )}
-
-              {/* OCR Extraction Status Summary */}
-              {ocrResult && (
-                <div className="rounded-lg border border-slate-200 bg-slate-50 p-3 text-xs space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="font-semibold text-slate-800">OCR Extraction Complete</span>
-                    <span className="rounded bg-blue-50 px-2 py-0.5 font-mono text-[11px] font-bold text-blue-700">
-                      Confidence: {ocrResult.confidence}%
+                <div className="flex items-center justify-between gap-2 text-xs">
+                  <span className="fleetos-calc-mono truncate text-[#C8C5CA]">
+                    {imageFileName || 'Captured receipt'}
+                  </span>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <span className="fleetos-calc-mono font-semibold text-[#F5B800] tabular-nums">
+                      {zoomScale}%
                     </span>
+                    <button
+                      type="button"
+                      disabled={isScanning}
+                      onClick={() => {
+                        setImageDataUrl(null);
+                        setImageFileName('');
+                        setZoomScale(100);
+                        setOcrResult(null);
+                        setPlateMismatchWarning(null);
+                      }}
+                      className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-300 hover:underline disabled:opacity-50"
+                    >
+                      <RefreshCw className="h-3 w-3" />
+                      Replace
+                    </button>
                   </div>
-
-                  {ocrResult.missingFields.length > 0 && (
-                    <p className="text-[11px] text-amber-800 bg-amber-50 border border-amber-200 rounded p-2">
-                      <strong>Needs manual entry:</strong> {ocrResult.missingFields.join(', ')}.
-                    </p>
-                  )}
-
-                  <button
-                    type="button"
-                    onClick={() => setShowRawOcr((v) => !v)}
-                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-600 hover:text-slate-900"
-                  >
-                    {showRawOcr ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
-                    {showRawOcr ? 'Hide raw OCR text' : 'View raw OCR text'}
-                  </button>
-
-                  {showRawOcr && (
-                    <pre className="max-h-40 overflow-auto rounded border border-slate-200 bg-white p-2 font-mono text-[10px] text-slate-700 whitespace-pre-wrap">
-                      {ocrResult.rawText}
-                    </pre>
-                  )}
                 </div>
-              )}
-
-              {ocrError && (
-                <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
-                  <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0 text-rose-600" />
-                  <span>{ocrError}</span>
+              </>
+            ) : (
+              <div className="flex flex-col items-center justify-center gap-3 rounded-[12px] border border-dashed border-[#353438] bg-[#1B1B1E]/60 px-4 py-10 text-center">
+                <FileImage className="h-8 w-8 text-[#9C8F78]" />
+                <div className="space-y-0.5">
+                  <p className="text-xs font-semibold text-[#E4E1E6]">No receipt uploaded yet</p>
+                  <p className="text-[11px] text-[#C8C5CA]">
+                    Upload or capture a receipt photo above, or enter details manually on the right.
+                  </p>
                 </div>
-              )}
-            </div>
-          </div>
-
-          {/* Editable Verification Form */}
-          <form
-            onSubmit={handleSaveReceipt}
-            className="rounded-xl border border-slate-200 bg-white p-5 shadow-sm space-y-5 lg:col-span-7"
-          >
-            <div className="border-b border-slate-100 pb-3">
-              <h2 className="text-sm font-bold text-slate-900">
-                2. Verify Extracted Details & Confirm Payment
-              </h2>
-              <p className="text-xs text-slate-500">
-                Review and correct any unclear or missing fields before saving to Fuel Receipts.
-              </p>
-            </div>
-
-            {formError && (
-              <div className="flex items-start gap-2 rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-700">
-                <AlertCircle className="mt-0.5 h-4 w-4 flex-shrink-0 text-rose-600" />
-                <span>{formError}</span>
               </div>
             )}
 
-            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Fuel Station Name *
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. IndianOil COCO Plaza"
-                  value={fuelStation}
-                  onChange={(e) => setFuelStation(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Station Location (Optional)
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. Shirwal, NH-48, Maharashtra"
-                  value={stationLocation}
-                  onChange={(e) => setStationLocation(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Receipt / Invoice Number *
-                </label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. IOC-88291"
-                  value={receiptNumber}
-                  onChange={(e) => setReceiptNumber(e.target.value)}
-                  className={`${inputCls} font-mono uppercase`}
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Lorry Registration *
-                </label>
-                <select
-                  value={selectedLorryId}
-                  onChange={(e) => {
-                    setSelectedLorryId(e.target.value);
-                    setSelectedTripId('');
-                  }}
-                  className={`${inputCls} font-mono font-semibold`}
-                >
-                  {allLorries.map((l) => (
-                    <option key={l.id} value={l.id}>
-                      {l.registrationNumber} ({l.vehicleType})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Assign to Trip (Optional — leave Unassigned if not linked)
-                </label>
-                <select
-                  value={selectedTripId}
-                  onChange={(e) => setSelectedTripId(e.target.value)}
-                  className={inputCls}
-                >
-                  <option value="">Unassigned Fuel Purchase</option>
-                  {lorryTrips.map((t) => (
-                    <option key={t.id} value={t.id}>
-                      {t.id} — {t.startLocation} → {t.destination} ({t.startDate} to {t.completionDate})
-                    </option>
-                  ))}
-                </select>
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Receipt Date *
-                </label>
-                <input
-                  type="date"
-                  required
-                  value={receiptDate}
-                  onChange={(e) => setReceiptDate(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Receipt Time (Optional)
-                </label>
-                <input
-                  type="time"
-                  value={receiptTime}
-                  onChange={(e) => setReceiptTime(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Odometer Reading (km, Optional)
-                </label>
-                <input
-                  type="number"
-                  min="0"
-                  step="1"
-                  inputMode="numeric"
-                  placeholder="e.g. 142850"
-                  value={odometerReadingKm}
-                  onChange={(e) => setOdometerReadingKm(e.target.value)}
-                  className={`${inputCls} font-mono`}
-                />
-              </div>
-
-              <div className="sm:col-span-2">
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Notes (Optional)
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. Highway refuel before toll plaza"
-                  value={notes}
-                  onChange={(e) => setNotes(e.target.value)}
-                  className={inputCls}
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Diesel Quantity (Litres) *
-                </label>
-                <input
-                  type="number"
-                  required
-                  min="0.1"
-                  step="0.01"
-                  inputMode="decimal"
-                  placeholder="e.g. 250.00"
-                  value={dieselLitres}
-                  onChange={(e) => handleLitresOrPriceChange(e.target.value, pricePerLitre)}
-                  className={`${inputCls} font-mono font-semibold`}
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Diesel Price (₹/L) *
-                </label>
-                <input
-                  type="number"
-                  required
-                  min="1"
-                  step="0.01"
-                  inputMode="decimal"
-                  placeholder="e.g. 91.50"
-                  value={pricePerLitre}
-                  onChange={(e) => handleLitresOrPriceChange(dieselLitres, e.target.value)}
-                  className={`${inputCls} font-mono font-semibold`}
-                />
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  Total Amount (₹) *
-                </label>
-                <input
-                  type="number"
-                  required
-                  min="1"
-                  step="0.01"
-                  inputMode="decimal"
-                  placeholder="e.g. 22875.00"
-                  value={totalAmount}
-                  onChange={(e) => setTotalAmount(e.target.value)}
-                  className={`${inputCls} font-mono font-bold`}
-                />
-                {computedTotal !== null &&
-                  totalAmount !== '' &&
-                  Math.abs(parseFloat(totalAmount) - computedTotal) > 1 && (
-                    <p className="mt-1 text-[11px] text-amber-700">
-                      Litres × Price = {formatINR(computedTotal)}. Please double-check total.
-                    </p>
-                  )}
-              </div>
-
-              <div>
-                <label className="mb-1 block text-xs font-semibold text-slate-700">
-                  GST Details / GSTIN (Optional)
-                </label>
-                <input
-                  type="text"
-                  placeholder="e.g. GSTIN: 27AAACI1681G1Z5"
-                  value={gstDetails}
-                  onChange={(e) => setGstDetails(e.target.value)}
-                  className={`${inputCls} font-mono`}
-                />
-              </div>
-            </div>
-
-            {/* REQUIRED PAYMENT STATUS CONFIRMATION */}
-            <div className="rounded-xl border border-slate-200 bg-slate-50/70 p-4 space-y-3">
-              <div>
-                <h3 className="text-xs font-bold uppercase tracking-wider text-slate-800">
-                  Payment Status (Owner Confirmation Required) *
-                </h3>
-                <p className="mt-0.5 text-[11px] text-slate-500">
-                  FleetOS never marks a receipt as paid automatically. Please confirm whether this receipt has been paid.
-                </p>
-                {ocrResult?.detectedPaymentHint && (
-                  <p className="mt-1.5 inline-block rounded bg-blue-50 border border-blue-200 px-2 py-0.5 text-[11px] text-blue-800">
-                    OCR noted "{ocrResult.detectedPaymentHint}" on the receipt — please verify below.
+            {/* OCR Extraction Summary & Raw Text Toggle */}
+            {ocrResult && (
+              <div className="space-y-2 rounded-[10px] border border-[#353438] bg-[#1B1B1E] p-3 text-xs">
+                <div className="flex items-center justify-between">
+                  <span className="font-semibold text-[#E4E1E6]">OCR Extraction Summary</span>
+                  <span className="fleetos-calc-mono rounded-full bg-[#402D00] px-2 py-0.5 text-[11px] font-bold text-[#FFDF9F] tabular-nums">
+                    {ocrResult.confidence}% conf.
+                  </span>
+                </div>
+                {ocrResult.missingFields.length > 0 && (
+                  <p className="rounded border border-[#FDE68A]/30 bg-[#78350F]/40 p-2 text-[11px] text-[#FDE68A]">
+                    <strong>Not found in receipt:</strong> {ocrResult.missingFields.join(', ')}.
                   </p>
                 )}
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
                 <button
                   type="button"
-                  onClick={() => {
-                    setPaymentStatus('PAID');
-                    if (ocrResult?.detectedPaymentHint && PAYMENT_METHODS.includes(ocrResult.detectedPaymentHint as ReceiptPaymentMethod)) {
-                      setPaymentMethod(ocrResult.detectedPaymentHint as ReceiptPaymentMethod);
-                    }
-                  }}
-                  className={clsx(
-                    'flex min-h-[48px] items-center justify-center gap-2 rounded-lg border text-xs font-bold transition-colors',
-                    paymentStatus === 'PAID'
-                      ? 'border-emerald-600 bg-emerald-600 text-white shadow-sm'
-                      : 'border-slate-300 bg-white text-emerald-700 hover:bg-emerald-50'
-                  )}
+                  onClick={() => setShowRawOcr((v) => !v)}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[#C8C5CA] hover:text-[#F5B800]"
                 >
-                  <CheckCircle2 className="h-4 w-4" /> PAID
-                </button>
-
-                <button
-                  type="button"
-                  onClick={() => setPaymentStatus('UNPAID')}
-                  className={clsx(
-                    'flex min-h-[48px] items-center justify-center gap-2 rounded-lg border text-xs font-bold transition-colors',
-                    paymentStatus === 'UNPAID'
-                      ? 'border-rose-600 bg-rose-600 text-white shadow-sm'
-                      : 'border-slate-300 bg-white text-rose-700 hover:bg-rose-50'
+                  {showRawOcr ? (
+                    <ChevronUp className="h-3.5 w-3.5" />
+                  ) : (
+                    <ChevronDown className="h-3.5 w-3.5" />
                   )}
-                >
-                  <AlertCircle className="h-4 w-4" /> UNPAID
+                  {showRawOcr ? 'Hide raw OCR text' : 'View raw OCR text'}
                 </button>
+                {showRawOcr && (
+                  <pre className="fleetos-calc-mono max-h-40 overflow-auto whitespace-pre-wrap rounded border border-[#353438] bg-[#0E0E11] p-2 text-[10px] text-[#C8C5CA]">
+                    {ocrResult.rawText}
+                  </pre>
+                )}
               </div>
+            )}
+          </div>
 
-              {paymentStatus === 'PAID' && (
-                <div className="grid grid-cols-1 gap-3 pt-2 sm:grid-cols-2">
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">
-                      Payment Date *
-                    </label>
-                    <input
-                      type="date"
-                      required
-                      value={paymentDate}
-                      onChange={(e) => setPaymentDate(e.target.value)}
-                      className={inputCls}
-                    />
-                  </div>
-                  <div>
-                    <label className="mb-1 block text-xs font-semibold text-slate-700">
-                      Payment Method *
-                    </label>
-                    <select
-                      value={paymentMethod}
-                      onChange={(e) => setPaymentMethod(e.target.value as ReceiptPaymentMethod)}
-                      className={inputCls}
-                    >
-                      {PAYMENT_METHODS.map((m) => (
-                        <option key={m} value={m}>
-                          {m}
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                </div>
-              )}
-
-              {paymentStatus === 'UNPAID' && (
-                <div className="rounded-lg border border-rose-200 bg-rose-50 p-3 text-xs text-rose-800">
-                  <strong>Pending Payment:</strong> This receipt will be saved as <strong>UNPAID</strong>. You can mark
-                  it as PAID later from Fuel Receipts with payment date and method.
-                </div>
-              )}
+          {/* Assign to Trip Card (Real Trips from TripService) */}
+          <div className="flex flex-col gap-3 rounded-[16px] border border-[#353438] bg-[#131316] p-4">
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="fleetos-calc-headline text-base font-semibold text-[#E4E1E6]">
+                Assign to Trip
+              </h3>
+              <span className="fleetos-calc-mono text-xs font-bold text-[#F5B800] tabular-nums">
+                {lorry.registrationNumber}
+              </span>
             </div>
 
-            <div className="flex flex-col-reverse sm:flex-row sm:justify-end gap-3 pt-2 border-t border-slate-100">
-              <Button
+            <label className="flex flex-col gap-1">
+              <span className="sr-only">Select Trip for {lorry.registrationNumber}</span>
+              <select
+                value={selectedTripId}
+                onChange={(e) => setSelectedTripId(e.target.value)}
+                className={inputCls}
+              >
+                <option value="">Unassigned Fuel Purchase</option>
+                {lorryTrips.map((t) => (
+                  <option key={t.id} value={t.id}>
+                    {t.id} · {t.startLocation} → {t.destination} ({formatDateOnly(t.startDate)})
+                  </option>
+                ))}
+              </select>
+            </label>
+
+            {selectedTrip ? (
+              <div className="space-y-1.5 rounded-[10px] border border-[#353438] bg-[#1B1B1E] px-3 py-2.5">
+                <div className="flex items-center gap-2">
+                  <span className="h-2 w-2 shrink-0 rounded-full bg-[#86EFAC]" aria-hidden="true" />
+                  <span className="truncate text-xs font-semibold text-[#E4E1E6]">
+                    {selectedTrip.startLocation} → {selectedTrip.destination}
+                  </span>
+                </div>
+                <div className="flex flex-wrap items-center justify-between gap-2 text-[11px] text-[#C8C5CA]">
+                  <span className="fleetos-calc-mono text-[#F5B800]">{selectedTrip.id}</span>
+                  <span>
+                    {formatDateOnly(selectedTrip.startDate)}
+                    {selectedTrip.completionDate &&
+                    selectedTrip.completionDate !== selectedTrip.startDate
+                      ? ` – ${formatDateOnly(selectedTrip.completionDate)}`
+                      : ''}
+                  </span>
+                </div>
+              </div>
+            ) : (
+              <div className="rounded-[10px] border border-[#353438] bg-[#1B1B1E]/60 px-3 py-2 text-xs text-[#C8C5CA]">
+                {lorryTrips.length === 0
+                  ? `No active trips recorded for ${lorry.registrationNumber}. Receipt will save as Unassigned.`
+                  : 'Unassigned Fuel Purchase (select a trip above to link this receipt).'}
+              </div>
+            )}
+          </div>
+        </section>
+
+        {/* RIGHT COLUMN (8 cols): Extracted Receipt Details & Save */}
+        <form
+          onSubmit={handleOpenSaveConfirmation}
+          className="flex flex-col gap-5 rounded-[16px] border border-[#353438] bg-[#131316] p-4 sm:p-6 lg:col-span-8"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-[#353438] pb-3.5">
+            <div>
+              <h3 className="fleetos-calc-headline text-[18px] font-semibold leading-6 text-[#E4E1E6]">
+                Extracted Receipt Details
+              </h3>
+              <p className="mt-0.5 text-xs text-[#C8C5CA]">
+                Verify values against the receipt on the left, then click Save Fuel Record.
+              </p>
+            </div>
+
+            <span
+              className={clsx(
+                'inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-semibold',
+                ocrResult
+                  ? 'bg-[#14532D] text-[#86EFAC]'
+                  : 'border border-[#353438] bg-[#1B1B1E] text-[#C8C5CA]'
+              )}
+            >
+              <span
+                className={clsx(
+                  'h-1.5 w-1.5 rounded-full',
+                  ocrResult ? 'bg-[#86EFAC]' : 'bg-[#F5B800]'
+                )}
+              />
+              {ocrResult ? 'OCR Extracted' : 'Manual / Ready for OCR'}
+            </span>
+          </div>
+
+          {formError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-[10px] border border-rose-500/30 bg-rose-950/40 px-3.5 py-3 text-xs text-rose-200"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+              <span>{formError}</span>
+            </div>
+          )}
+
+          {/* Discrepancy Flag: Preserves OCR Total vs Computed (Litres × Price) */}
+          {totalDiscrepancy && (
+            <div
+              role="alert"
+              className="flex flex-col justify-between gap-2.5 rounded-[10px] border border-[#FDE68A]/40 bg-[#78350F]/40 px-3.5 py-3 text-xs text-[#FDE68A] sm:flex-row sm:items-center"
+            >
+              <div className="flex items-start gap-2">
+                <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-[#F5B800]" />
+                <span>
+                  <strong>Amount discrepancy (Δ {formatINR(totalDiscrepancy.diff)}):</strong>{' '}
+                  Receipt Total is{' '}
+                  <strong className="fleetos-calc-mono">
+                    {formatINR(totalDiscrepancy.enteredTotal)}
+                  </strong>
+                  , while Litres × Price equals{' '}
+                  <strong className="fleetos-calc-mono">
+                    {formatINR(totalDiscrepancy.computedTotal)}
+                  </strong>
+                  . Original total is preserved until you choose to update it.
+                </span>
+              </div>
+              <button
                 type="button"
-                variant="outline"
-                size="lg"
-                onClick={() => setShowVerificationForm(false)}
-                className="min-h-[46px]"
+                onClick={() => setTotalAmount(totalDiscrepancy.computedTotal.toFixed(2))}
+                className="shrink-0 rounded-[8px] border border-[#F5B800] bg-[#1B1B1E] px-2.5 py-1.5 text-[11px] font-semibold text-[#F5B800] hover:bg-[#F5B800] hover:text-[#1B1B1E]"
               >
-                Back to Preview
-              </Button>
-              <Button
-                type="submit"
-                variant="primary"
-                size="lg"
-                leftIcon={<Save className="h-4 w-4" />}
-                className="min-h-[46px]"
-              >
-                Save Receipt
-              </Button>
+                Use {formatINR(totalDiscrepancy.computedTotal)}
+              </button>
             </div>
-          </form>
+          )}
+
+          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+            {/* Fuel Station Name */}
+            <label className="flex flex-col gap-1 sm:col-span-2">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#E4E1E6]">Fuel Station Name *</span>
+                <span className={clsx('text-[11px] font-semibold', stationBadge.className)}>
+                  {stationBadge.label}
+                </span>
+              </div>
+              <input
+                type="text"
+                required
+                placeholder="e.g. IndianOil COCO Express"
+                value={fuelStation}
+                onChange={(e) => setFuelStation(e.target.value)}
+                className={inputCls}
+              />
+            </label>
+
+            {/* Receipt / Invoice Number */}
+            <label className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#E4E1E6]">
+                  Receipt / Invoice No. *
+                </span>
+                <span className={clsx('text-[11px] font-semibold', receiptNoBadge.className)}>
+                  {receiptNoBadge.label}
+                </span>
+              </div>
+              <input
+                type="text"
+                required
+                placeholder="e.g. IOC-88291"
+                value={receiptNumber}
+                onChange={(e) => setReceiptNumber(e.target.value)}
+                className={`${inputCls} fleetos-calc-mono uppercase tabular-nums`}
+              />
+            </label>
+
+            {/* Station Location (Optional) */}
+            <label className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#E4E1E6]">Station Location</span>
+                <span className="text-[11px] text-[#9C8F78]">Optional</span>
+              </div>
+              <input
+                type="text"
+                placeholder="e.g. NH-48 Khalapur, MH"
+                value={stationLocation}
+                onChange={(e) => setStationLocation(e.target.value)}
+                className={inputCls}
+              />
+            </label>
+
+            {/* Transaction Date */}
+            <label className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#E4E1E6]">Transaction Date *</span>
+                <span className={clsx('text-[11px] font-semibold', dateBadge.className)}>
+                  {dateBadge.label}
+                </span>
+              </div>
+              <input
+                type="date"
+                required
+                value={receiptDate}
+                onChange={(e) => setReceiptDate(e.target.value)}
+                className={`${inputCls} fleetos-calc-mono tabular-nums`}
+              />
+            </label>
+
+            {/* Transaction Time */}
+            <label className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#E4E1E6]">Transaction Time</span>
+                <span className={clsx('text-[11px] font-semibold', timeBadge.className)}>
+                  {timeBadge.label}
+                </span>
+              </div>
+              <input
+                type="time"
+                value={receiptTime}
+                onChange={(e) => setReceiptTime(e.target.value)}
+                className={`${inputCls} fleetos-calc-mono tabular-nums`}
+              />
+            </label>
+
+            {/* Quantity in Litres */}
+            <label className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#E4E1E6]">Quantity (Litres) *</span>
+                <span className={clsx('text-[11px] font-semibold', litresBadge.className)}>
+                  {litresBadge.label}
+                </span>
+              </div>
+              <input
+                type="number"
+                required
+                min="0.01"
+                step="0.01"
+                placeholder="e.g. 120.00"
+                value={dieselLitres}
+                onChange={(e) => setDieselLitres(e.target.value)}
+                className={`${inputCls} fleetos-calc-mono tabular-nums`}
+              />
+            </label>
+
+            {/* Price Per Litre */}
+            <label className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#E4E1E6]">
+                  Price Per Litre (₹) *
+                </span>
+                <span className={clsx('text-[11px] font-semibold', rateBadge.className)}>
+                  {rateBadge.label}
+                </span>
+              </div>
+              <input
+                type="number"
+                required
+                min="0.01"
+                step="0.01"
+                placeholder="e.g. 91.50"
+                value={pricePerLitre}
+                onChange={(e) => setPricePerLitre(e.target.value)}
+                className={`${inputCls} fleetos-calc-mono tabular-nums`}
+              />
+            </label>
+
+            {/* Total Fuel Amount (Highlighted) */}
+            <label className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#E4E1E6]">
+                  Total Fuel Amount (₹) *
+                </span>
+                <span className={clsx('text-[11px] font-semibold', totalBadge.className)}>
+                  {totalBadge.label}
+                </span>
+              </div>
+              <input
+                type="number"
+                required
+                min="0.01"
+                step="0.01"
+                placeholder={
+                  computedTotal !== null ? `Calculated: ${computedTotal.toFixed(2)}` : 'e.g. 10980.00'
+                }
+                value={totalAmount}
+                onChange={(e) => setTotalAmount(e.target.value)}
+                className="min-h-[42px] w-full rounded-[10px] border border-[#F5B800] bg-[#1B1B1E] px-3 py-2 fleetos-calc-mono text-sm font-bold text-[#F5B800] tabular-nums placeholder:text-[#9C8F78] focus:border-[#F5B800] focus:outline-none focus:ring-1 focus:ring-[#F5B800]"
+              />
+              {computedTotal !== null && totalAmount.trim() === '' && (
+                <button
+                  type="button"
+                  onClick={() => setTotalAmount(computedTotal.toFixed(2))}
+                  className="self-start text-[11px] font-semibold text-[#F5B800] hover:underline"
+                >
+                  Fill calculated total ({formatINR(computedTotal)})
+                </button>
+              )}
+            </label>
+
+            {/* GST / Tax Details */}
+            <label className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#E4E1E6]">GST / Tax Details</span>
+                <span className={clsx('text-[11px] font-semibold', gstBadge.className)}>
+                  {gstBadge.label}
+                </span>
+              </div>
+              <input
+                type="text"
+                placeholder="Not printed — enter if applicable"
+                value={gstDetails}
+                onChange={(e) => setGstDetails(e.target.value)}
+                className={inputCls}
+              />
+            </label>
+
+            {/* Odometer Reading (Optional) */}
+            <label className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#E4E1E6]">Odometer Reading (km)</span>
+                <span className="text-[11px] text-[#9C8F78]">Optional</span>
+              </div>
+              <input
+                type="number"
+                min="0"
+                step="1"
+                placeholder="Current lorry odometer"
+                value={odometerReadingKm}
+                onChange={(e) => setOdometerReadingKm(e.target.value)}
+                className={`${inputCls} fleetos-calc-mono tabular-nums`}
+              />
+            </label>
+
+            {/* Notes (Optional) */}
+            <label className="flex flex-col gap-1">
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#E4E1E6]">Notes</span>
+                <span className="text-[11px] text-[#9C8F78]">Optional</span>
+              </div>
+              <input
+                type="text"
+                placeholder="Any remarks about this fill"
+                value={notes}
+                onChange={(e) => setNotes(e.target.value)}
+                className={inputCls}
+              />
+            </label>
+          </div>
+
+          {/* Action Footer */}
+          <div className="flex flex-col-reverse justify-between gap-3 border-t border-[#353438] pt-4 sm:flex-row sm:items-center">
+            <span className="text-xs text-[#C8C5CA]">
+              Clicking Save opens Paid / Unpaid confirmation for{' '}
+              <strong className="fleetos-calc-mono text-[#E4E1E6]">
+                {lorry.registrationNumber}
+              </strong>
+            </span>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={handleResetForm}
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-[10px] border border-[#353438] bg-[#1B1B1E] px-4 text-xs font-semibold text-[#E4E1E6] transition-colors hover:border-[#F5B800]"
+              >
+                <RotateCcw className="h-3.5 w-3.5 text-[#C8C5CA]" />
+                Reset
+              </button>
+
+              <button
+                type="submit"
+                className="inline-flex h-10 items-center justify-center gap-2 rounded-[10px] bg-[#F5B800] px-5 text-sm font-semibold text-[#1B1B1E] transition-colors hover:bg-[#FFDF9F] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#F5B800]"
+              >
+                <Save className="h-4 w-4" />
+                Save Fuel Record
+              </button>
+            </div>
+          </div>
+        </form>
+      </div>
+
+      {/* Compact Fuel Expense History Strip (Real Records from FuelReceiptService) */}
+      <section
+        aria-label="Fuel Expense History"
+        className="flex flex-col gap-3 rounded-[16px] border border-[#353438] bg-[#131316] p-4 sm:p-5"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="fleetos-calc-headline text-base font-semibold text-[#E4E1E6]">
+            Fuel Expense History ({lorry.registrationNumber})
+          </h3>
+          <span className="fleetos-calc-mono text-xs font-semibold text-[#F5B800] tabular-nums">
+            {recentReceipts.length}{' '}
+            {recentReceipts.length === 1 ? 'saved record' : 'saved records'}
+          </span>
         </div>
-      )}
+
+        {recentReceipts.length === 0 ? (
+          <p className="rounded-[10px] border border-dashed border-[#353438] bg-[#1B1B1E]/60 px-4 py-6 text-center text-xs text-[#C8C5CA]">
+            No fuel receipts saved yet for {lorry.registrationNumber}.
+          </p>
+        ) : (
+          <div className="grid grid-cols-1 gap-3 md:grid-cols-2 lg:grid-cols-3">
+            {recentReceipts.slice(0, 6).map((item) => {
+              const isPaid = item.paymentStatus === 'PAID';
+              const linkedTrip = item.tripId ? tripById.get(item.tripId) : undefined;
+              return (
+                <div
+                  key={item.id}
+                  className="flex items-center justify-between gap-3 rounded-[10px] border border-[#353438] bg-[#1B1B1E] p-3"
+                >
+                  <div className="min-w-0 space-y-0.5">
+                    <p className="truncate text-xs font-semibold text-[#E4E1E6]">
+                      <span className="fleetos-calc-mono text-[#F5B800]">{item.receiptNumber}</span>{' '}
+                      · {item.fuelStation}
+                    </p>
+                    <p className="fleetos-calc-mono text-xs text-[#C8C5CA] tabular-nums">
+                      {item.dieselLitres.toFixed(2)} L · {formatINR(item.totalAmount)}
+                    </p>
+                    {linkedTrip && (
+                      <p className="truncate text-[11px] text-[#9C8F78]">
+                        {linkedTrip.startLocation} → {linkedTrip.destination}
+                      </p>
+                    )}
+                  </div>
+                  <span
+                    className={clsx(
+                      'shrink-0 rounded-full px-2.5 py-0.5 text-[11px] font-semibold',
+                      isPaid
+                        ? 'bg-[#14532D] text-[#86EFAC]'
+                        : 'bg-[#78350F] text-[#FDE68A]'
+                    )}
+                  >
+                    {isPaid ? 'Paid' : 'Unpaid'}
+                  </span>
+                </div>
+              );
+            })}
+          </div>
+        )}
+      </section>
+
+      {/* Paid / Unpaid Confirmation Modal */}
+      <Modal
+        isOpen={isPaymentModalOpen}
+        onClose={() => {
+          setIsPaymentModalOpen(false);
+          setPendingPaidChoice(false);
+          setModalError(null);
+        }}
+        title="Confirm Payment Status"
+        subtitle="Explicitly choose Paid or Unpaid to save this fuel receipt"
+        maxWidth="md"
+      >
+        <div className="fleetos-calc-body space-y-4 text-[#E4E1E6]">
+          {/* Receipt & Trip Quick Summary */}
+          <div className="space-y-1 rounded-[12px] border border-[#353438] bg-[#1B1B1E] p-3.5">
+            <p className="fleetos-calc-mono text-sm font-bold text-[#E4E1E6] tabular-nums">
+              {receiptNumber.trim().toUpperCase()} · {Number(dieselLitres || 0).toFixed(2)} L ·{' '}
+              <span className="text-[#F5B800]">{formatINR(Number(totalAmount || 0))}</span>
+            </p>
+            <p className="truncate text-xs text-[#C8C5CA]">
+              {lorry.registrationNumber} ·{' '}
+              {selectedTrip
+                ? `${selectedTrip.startLocation} → ${selectedTrip.destination}`
+                : 'Unassigned Fuel Purchase'}
+            </p>
+          </div>
+
+          {modalError && (
+            <div
+              role="alert"
+              className="flex items-start gap-2 rounded-[10px] border border-rose-500/30 bg-rose-950/40 px-3 py-2.5 text-xs text-rose-200"
+            >
+              <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-400" />
+              <span>{modalError}</span>
+            </div>
+          )}
+
+          {/* Explicit Paid / Unpaid Choice Cards */}
+          <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+            <button
+              type="button"
+              onClick={() => setPendingPaidChoice(true)}
+              className={clsx(
+                'flex flex-col items-start gap-1 rounded-[12px] border p-3.5 text-left transition-all',
+                pendingPaidChoice
+                  ? 'border-2 border-[#86EFAC] bg-[#14532D]'
+                  : 'border-[#86EFAC]/50 bg-[#14532D]/60 hover:bg-[#14532D]'
+              )}
+            >
+              <div className="flex items-center gap-1.5 text-sm font-bold text-[#86EFAC]">
+                <CheckCircle2 className="h-4 w-4" />
+                Paid
+              </div>
+              <span className="text-xs text-[#C8C5CA]">Confirm date &amp; method, then save</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleFinalizeSave('UNPAID')}
+              className="flex flex-col items-start gap-1 rounded-[12px] border border-[#FDE68A]/50 bg-[#78350F]/60 p-3.5 text-left transition-all hover:bg-[#78350F]"
+            >
+              <div className="flex items-center gap-1.5 text-sm font-bold text-[#FDE68A]">
+                <Clock className="h-4 w-4" />
+                Unpaid
+              </div>
+              <span className="text-xs text-[#C8C5CA]">Save immediately as Pending</span>
+            </button>
+          </div>
+
+          {/* Required Payment Date & Method when Paid is chosen */}
+          {pendingPaidChoice && (
+            <div className="space-y-3 rounded-[12px] border border-[#353438] bg-[#1B1B1E] p-3.5">
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs font-semibold text-[#E4E1E6]">Payment Date *</span>
+                  <input
+                    type="date"
+                    required
+                    value={paymentDate}
+                    onChange={(e) => setPaymentDate(e.target.value)}
+                    className={`${inputCls} fleetos-calc-mono tabular-nums`}
+                  />
+                </label>
+
+                <label className="flex flex-col gap-1">
+                  <span className="text-xs font-semibold text-[#E4E1E6]">Payment Method *</span>
+                  <select
+                    value={paymentMethod}
+                    onChange={(e) => setPaymentMethod(e.target.value as ReceiptPaymentMethod)}
+                    className={inputCls}
+                  >
+                    {PAYMENT_METHODS.map((m) => (
+                      <option key={m} value={m}>
+                        {m}
+                      </option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => handleFinalizeSave('PAID')}
+                className="inline-flex min-h-[42px] w-full items-center justify-center gap-2 rounded-[10px] bg-[#F5B800] px-4 py-2 text-sm font-semibold text-[#1B1B1E] hover:bg-[#FFDF9F]"
+              >
+                <CheckCircle2 className="h-4 w-4" />
+                Confirm &amp; Save as Paid
+              </button>
+            </div>
+          )}
+        </div>
+      </Modal>
     </div>
   );
 };

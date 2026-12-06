@@ -1,7 +1,6 @@
 import React, { useEffect, useRef } from 'react';
 import {
   AlertTriangle,
-  BarChart3,
   Bookmark,
   Calculator,
   CreditCard,
@@ -88,21 +87,14 @@ export const SECTION_SHEET_CONFIG: Record<SheetSectionKey, SectionConfig> = {
       },
       {
         id: 'receipt-scanner',
-        label: 'Receipt Scanner',
+        label: 'Fuel Receipt Scanner',
         icon: ScanLine,
         targetPath: '/diesel/scanner',
         iconColorClass: 'text-yellow-400',
       },
       {
-        id: 'diesel-reports',
-        label: 'Diesel Reports',
-        icon: BarChart3,
-        targetPath: '/diesel/reports',
-        iconColorClass: 'text-amber-300',
-      },
-      {
         id: 'diesel-history',
-        label: 'Diesel History',
+        label: 'Fuel History',
         icon: History,
         targetPath: '/diesel/receipts',
         iconColorClass: 'text-yellow-300',
